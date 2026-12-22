@@ -114,12 +114,13 @@ export class Listener {
       this.#leaveMailbox();
       fs.chmodSync(this.#mailbox, 0o700);
       this.#mailboxIdentity = ino;
-      this.#aliveAt = 0;
     }
-    if (Math.abs(Date.now() - this.#aliveAt) >= ALIVE_EVERY_MS) {
+    const alive = path.join(this.#mailbox, ALIVE);
+    // Looked for each time: on Linux a new folder can have the number of the old one.
+    if (Math.abs(Date.now() - this.#aliveAt) >= ALIVE_EVERY_MS || !fs.existsSync(alive)) {
       this.#aliveAt = Date.now();
-      // The number lets the installer end an app whose folder is gone.
-      fs.writeFileSync(path.join(this.#mailbox, ALIVE), `${process.pid}\n`, { mode: 0o600 });
+      // The process number lets the installer end an app whose folder is gone.
+      fs.writeFileSync(alive, `${process.pid}\n`, { mode: 0o600 });
     }
     if (!this.#mailboxWatcher) this.#watchMailbox();
     return true;
