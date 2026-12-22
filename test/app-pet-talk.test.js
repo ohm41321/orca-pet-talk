@@ -191,6 +191,31 @@ test('a passing line goes away by itself', async () => {
   assert.equal(world.shown, null, 'and stays away');
 });
 
+test('a line is there at once, not at the next look', async () => {
+  const { world, agentSays, asks } = await desk();
+  agentSays('Hello there.');
+  assert.equal(world.shown, 'Hello there.');
+  asks();
+  assert.equal(world.shown, 'Hello there.', 'the next one waits its turn');
+});
+
+test('while Orca\'s window moves the bubble keeps up with it', async () => {
+  const { world, agentSays, wait, timers } = await desk();
+  const often = () => [...timers.values()];
+  agentSays('May I?', { stays: true });
+  await wait(5);
+  assert.deepEqual(often(), [250], 'nothing moves');
+  const shift = (/** @type {number} */ x) => (world.place = { ...PLACE, window: { ...PLACE.window, x }, pet: { ...PLACE.pet, x: PLACE.pet.x + x } });
+  shift(10);
+  await wait(0.25);
+  assert.deepEqual(often(), [250, 8]);
+  shift(20);
+  [...timers].find(([, ms]) => ms === 8)?.[0]();
+  assert.equal(world.bubbleAt.at(-1), PLACE.pet.x + 20);
+  await wait(1);
+  assert.deepEqual(often(), [250], 'it stands still again');
+});
+
 test('passing lines wait for each other', async () => {
   const { world, agentSays, wait } = await desk();
   agentSays('One.');
@@ -932,7 +957,7 @@ test('a hand on the pet is followed closely, so that a quick drag is measured ri
   assert.deepEqual(often(), [250], 'not while it is somewhere else');
   world.pointer = ON_PET;
   await wait(0.25);
-  assert.deepEqual(often(), [250, 16]);
+  assert.deepEqual(often(), [250, 8]);
 
   // Down, away and up again, all between two ticks. The pointer moved freely before and after.
   const { x, y } = ON_PET;
@@ -942,7 +967,7 @@ test('a hand on the pet is followed closely, so that a quick drag is measured ri
   };
   /** @type {[number, boolean, number][]} */
   const course = [[0, false, 5], [0, true, 5], [90, true, 5], [180, true, 5], [180, false, 5], [180, false, 5], [400, false, 9]];
-  const follow = [...timers].find(([, ms]) => ms === 16)?.[0];
+  const follow = [...timers].find(([, ms]) => ms === 8)?.[0];
   assert.ok(follow);
   for (const [left, isDown, moves] of course) {
     look(left, isDown, moves);
@@ -950,8 +975,8 @@ test('a hand on the pet is followed closely, so that a quick drag is measured ri
   }
   assert.deepEqual(world.moves, [90, 180, 180].map((left) => ({ x: -left, y: 0 })));
 
-  await wait(0.25);
-  assert.deepEqual(often(), [250], 'the hand is gone');
+  await wait(1);
+  assert.deepEqual(often(), [250], 'the hand is gone, and the bubble stands still');
 });
 
 test('a touch never takes the place of a line that says something', async () => {

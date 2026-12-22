@@ -7,7 +7,7 @@ import { graphemes } from '../../core/text.js';
 
 const TAIL = 11;
 const RADIUS = 14;
-const LETTER_MS = 28;
+const LETTER_MS = 12;
 const PROJECT_END = 12;
 
 const bridge = /** @type {{ bridge: Bridge }} */ (/** @type {unknown} */ (window)).bridge;
@@ -120,8 +120,8 @@ function draw({ tailX, tailUp, isShown }) {
   const { width } = size;
   const height = size.height - TAIL;
   const corner = (/** @type {number} */ x, /** @type {number} */ y) => `A${RADIUS} ${RADIUS} 0 0 1 ${x} ${y}`;
-  const above = tailUp ? `H${tailX - 9}L${tailX + 3} ${-TAIL}L${tailX + 9} 0` : '';
-  const below = tailUp ? '' : `H${tailX + 9}L${tailX + 3} ${height + TAIL}L${tailX - 9} ${height}`;
+  const above = tailUp ? `H${tailX - 12}L${tailX} ${-TAIL}L${tailX + 6} 0` : '';
+  const below = tailUp ? '' : `H${tailX + 6}L${tailX} ${height + TAIL}L${tailX - 12} ${height}`;
   // One line around the body and the tail, clockwise from the top left corner.
   outline.setAttribute('d', [
     `M${RADIUS} 0${above}H${width - RADIUS}${corner(width, RADIUS)}`,
