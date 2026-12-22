@@ -69,6 +69,8 @@ const OWN_CHAT = '';
 const TICK_MS = 250;
 /** While the hand is on the pet, or Orca's window moves: more often than any screen draws, so that the bubble stays on the head. */
 const FOLLOW_MS = 8;
+/** While the hand rests on the pet: shorter than a click, which some systems do not tell afterwards. */
+const REST_MS = 30;
 /** Looking for a while longer costs less than a bubble that falls behind. */
 const STILL_AFTER_MS = 500;
 /** A pointer that rests this long is not reading any more. */
@@ -114,8 +116,10 @@ export class PetTalk {
   #microphoneAskedAt = -Infinity;
   /** @type {Touches<Place>} */
   #touches = new Touches();
-  /** Set while something is followed closely. @type {(() => void)|null} */
-  #stopFollowing = null;
+  /** False where nobody can tell the button. */
+  #canFeel = false;
+  /** Set while something is followed closely. @type {{ ms: number, stop: () => void }|null} */
+  #following = null;
   /** Where the bubble was last put, and when that changed. @type {{ place: Place|null, at: number }} */
   #put = { place: null, at: -Infinity };
   /** The last answer to a touch. @type {{ speech: Speech|null, at: number }} */
@@ -144,7 +148,7 @@ export class PetTalk {
 
   stop() {
     this.#stopTicking();
-    this.#stopFollowing?.();
+    this.#following?.stop();
     if (!this.#parts) return;
     const { listener, voice, bubble, gear, tray } = this.#parts;
     listener.stop();
@@ -436,7 +440,8 @@ export class PetTalk {
     // An answer is being written, or on its way.
     if (speaking && speaking.answer !== 'closed') return;
     if (speaking?.speech.source === 'own') return void (speaking.opensFieldUntil = opensFieldUntil);
-    if (speaking) this.#queue.putBack(speaking.speech);
+    // A joke is not worth coming back.
+    if (speaking && speaking.speech !== this.#touched.speech) this.#queue.putBack(speaking.speech);
     this.#say(this.#ownLine({ mood: 'curious', text: this.#persona.lines.listening }), OWN_CHAT).opensFieldUntil = opensFieldUntil;
   }
 
@@ -465,24 +470,33 @@ export class PetTalk {
 
   /** After the gear, which has just found out where the pet is. */
   #follow() {
-    const { clock } = this.#parts;
+    const ms = this.#pace();
+    if (ms === (this.#following?.ms ?? null)) return;
+    this.#following?.stop();
+    this.#following = ms === null ? null : { ms, stop: this.#parts.clock.every(ms, () => {
+      this.#feel();
+      if (this.#isMoving()) this.#show();
+      this.#follow();
+    }) };
+  }
+
+  /** The time between two looks, null when the ordinary ones are enough. */
+  #pace() {
+    if (this.#touches.isHeld || this.#isMoving()) return FOLLOW_MS;
     const { rect } = this.#petSeen;
-    const isNear = this.#touches.isHeld || (rect !== null && contains(rect, this.#pointer));
-    const isMoving = () => this.#speaking !== null && !this.#touches.isDragging && clock.now() - this.#put.at < STILL_AFTER_MS;
-    if (isNear || isMoving()) {
-      this.#stopFollowing ??= clock.every(FOLLOW_MS, () => {
-        this.#feel();
-        if (isMoving()) this.#show();
-      });
-    } else {
-      this.#stopFollowing?.();
-      this.#stopFollowing = null;
-    }
+    if (!this.#canFeel || this.#parts.settings.quiet || !rect || !contains(rect, this.#pointer)) return null;
+    return this.#parts.clock.now() - this.#pointer.movedAt < STILL_AFTER_MS ? FOLLOW_MS : REST_MS;
+  }
+
+  /** Orca's window moves, and the bubble with it. */
+  #isMoving() {
+    return this.#speaking !== null && !this.#touches.isDragging && this.#parts.clock.now() - this.#put.at < STILL_AFTER_MS;
   }
 
   #feel() {
     const { pet, owner, clock } = this.#parts;
     const button = owner.button();
+    this.#canFeel = button !== null;
     if (!button) return;
     const wasDragging = this.#touches.isDragging;
     const touch = this.#touches.look({ now: clock.now(), pointer: owner.pointer(), button, grab: (point) => this.#petAt(point) });

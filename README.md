@@ -78,7 +78,7 @@ Your choices in the menu stay as they are.
 - **Reminders.** A question nobody answered comes back after 10 minutes, then after 15, 20 and 30 more. They wait while you are
   away.
 - **Talk to it.** "Talk to Mochi" in the menu opens a chat with the pet itself. It can also start one, if you switch that on.
-- **It feels your hand** (macOS only). Click the pet or drag it, and it says one of its `poked` or `dragged` lines, never in place
+- **It feels your hand.** Click the pet or drag it, and it says one of its `poked` or `dragged` lines, never in place
   of another line. While you drag it, the bubble stays on its head.
 - **One menu.** Point at the pet and click the gear at its feet, or use the cat in the menu bar or system tray: a chat, a test
   line, a break, open at login, and the voice if you have added one.
@@ -157,7 +157,7 @@ uses the microphone, while the screen is locked, and after half an hour without 
 | macOS | yes | No special permission needed |
 | Windows 10 and 11 | yes | Agents inside WSL cannot reach the pet |
 | Linux, X11 | yes | See-through corners need a compositor, which every common desktop has |
-| Linux, Wayland | in the corner | Wayland hides where other windows are. Start Orca with `--ozone-platform=x11` for the exact place |
+| Linux, Wayland | in the corner | Wayland hides where other windows are, so the pet does not feel a click or a drag either. Start Orca with `--ozone-platform=x11` for both |
 
 Every change is tested on all three systems next to the newest real Orca, and again every week, because Orca has no interface for
 its pet: this app reads the pet's place and size from Orca's own files. **An Orca update can change them**; the bubble may then

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Touches } from '../core/touch.js';
+import { Presses, Touches } from '../core/touch.js';
 
 /** A pet between 100 and 200, and a hand that is looked at every quarter of a second. */
 function hand() {
@@ -65,4 +65,45 @@ test('after a long pause nobody knows what was pressed where', () => {
   assert.equal(look({ now: mouse.now + 5000, isDown: false }), null);
   assert.equal(look({ now: mouse.now + 5000, presses: 12 }), null);
   assert.deepEqual(look({ presses: 13 }), POKED);
+});
+
+/** The same pet where the system only tells whether the button is down, and perhaps that it was pressed since the last look. */
+function plainHand() {
+  const presses = new Presses();
+  /** @type {Touches<string>} */
+  const touches = new Touches();
+  let now = 0;
+  /** @param {number} x @param {boolean} [isDown] @param {boolean} [wasPressed] */
+  return (x, isDown = false, wasPressed = false) => touches.look({
+    now: (now += 8), pointer: { x, y: 0 }, button: presses.look(isDown, wasPressed), grab: (point) => (point.x >= 100 && point.x < 200 ? 'pet' : null),
+  });
+}
+
+test('a click where only the button itself can be seen', () => {
+  const look = plainHand();
+  look(900, true, true);
+  assert.equal(look(150, true), null, 'pressed somewhere else before the first look');
+  assert.equal(look(150), null);
+  assert.equal(look(150, true), null);
+  assert.equal(look(151, true), null);
+  assert.deepEqual(look(151), POKED);
+  assert.equal(look(151), null, 'once');
+  look(900);
+  assert.equal(look(150, true), null, 'came and pressed');
+  assert.deepEqual(look(900), POKED, 'let go and left');
+  look(150);
+  assert.deepEqual(look(150, false, true), POKED, 'down and up between two looks');
+  assert.equal(look(150, true, true), null);
+  assert.equal(look(150, true, true), null, 'up and down again between two looks');
+  assert.deepEqual(look(150), POKED);
+});
+
+test('dragging where only the button itself can be seen', () => {
+  const look = plainHand();
+  look(150);
+  assert.equal(look(150, true), null);
+  assert.deepEqual(look(300, true), { kind: 'dragging', place: 'pet', by: { x: 150, y: 0 } });
+  assert.deepEqual(look(420, true), { kind: 'dragging', place: 'pet', by: { x: 270, y: 0 } });
+  assert.deepEqual(look(480), { kind: 'dragged', place: 'pet', by: { x: 270, y: 0 } }, 'where it was last seen in the hand');
+  assert.equal(look(150), null);
 });

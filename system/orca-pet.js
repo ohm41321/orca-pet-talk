@@ -30,8 +30,9 @@ export class OrcaPet {
   /** @type {Position|null} */
   #position = null;
   #positionStamp = '';
-  /** Where the owner put the pet, until Orca's files say something else than `before`.
-   * @type {{ position: Position, before: Position|null, until: number }|null} */
+  /** Where the owner put the pet, until Orca's files say so. `from` is the place it was taken from, and `earlier` what the
+   * files may still say: where it was before, and where it was put on the way.
+   * @type {{ position: Position, from: object, earlier: Position[], until: number }|null} */
   #putDown = null;
   /** What each table says. A table is never changed, only replaced by one with another name. @type {Map<string, Change|null>} */
   #tables = new Map();
@@ -73,7 +74,9 @@ export class OrcaPet {
     const { window, pet } = place;
     const { zoom } = this.#settings;
     const position = { x: (pet.x - window.x + by.x) / zoom, y: (pet.y - window.y + by.y) / zoom };
-    this.#putDown = { position, before: this.#position, until: Date.now() + WRITTEN_WITHIN_MS };
+    const last = this.#putDown;
+    const earlier = !last ? [this.#position].filter((known) => known !== null) : last.from === place ? last.earlier : [...last.earlier, last.position];
+    this.#putDown = { position, from: place, earlier, until: Date.now() + WRITTEN_WITHIN_MS };
     return { ...place, pet: petRect(window, { ...position, ...this.#settings }) };
   }
 
@@ -90,8 +93,10 @@ export class OrcaPet {
 
   #justPutDown() {
     if (!this.#putDown) return null;
-    const { position, before, until } = this.#putDown;
-    const isWritten = this.#position?.x !== before?.x || this.#position?.y !== before?.y;
+    const { position, earlier, until } = this.#putDown;
+    // Orca knows the place better, by a pixel or so. Hence the nearest one and not the same one.
+    const written = this.#position;
+    const isWritten = written !== null && earlier.every((other) => distance(written, position) < distance(written, other));
     if (isWritten || Date.now() > until) this.#putDown = null;
     return this.#putDown && position;
   }
@@ -196,6 +201,11 @@ function commitsOf(database) {
   } finally {
     fs.closeSync(file);
   }
+}
+
+/** @param {Position} a @param {Position} b */
+function distance(a, b) {
+  return Math.hypot(a.x - b.x, a.y - b.y);
 }
 
 /** @param {unknown} value @param {number} otherwise */

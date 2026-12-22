@@ -62,15 +62,29 @@ export function picture(file) {
   };
 }
 
-/** @param {{ x: number, y: number }} at */
-export function click({ x, y }) {
-  if (process.platform === 'linux')
-    return void execFileSync('xdotool', ['mousemove', String(Math.round(x)), String(Math.round(y)), 'click', '1']);
+/** Moves the mouse to a point, presses or lets go of its left button, or waits that many milliseconds.
+ * @param {({ x: number, y: number }|'down'|'up'|number)[]} steps */
+export function hand(...steps) {
+  if (process.platform === 'linux') {
+    const words = steps.flatMap((step) => {
+      if (typeof step === 'number') return ['sleep', String(step / 1000)];
+      if (typeof step === 'string') return [`mouse${step}`, '1'];
+      return ['mousemove', String(Math.round(step.x)), String(Math.round(step.y))];
+    });
+    return void execFileSync('xdotool', words);
+  }
+  const lines = steps.map((step) => {
+    if (typeof step === 'number') return `Start-Sleep -Milliseconds ${step}`;
+    if (typeof step === 'string') return `[Pet.Mouse]::mouse_event(${step === 'down' ? 2 : 4}, 0, 0, 0, [System.UIntPtr]::Zero)`;
+    return `[Pet.Mouse]::SetCursorPos(${Math.round(step.x)}, ${Math.round(step.y)}) | Out-Null`;
+  });
   powershell(`Add-Type -Namespace Pet -Name Mouse -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, uint data, System.UIntPtr extra);'
-    [Pet.Mouse]::SetCursorPos(${Math.round(x)}, ${Math.round(y)})
-    Start-Sleep -Milliseconds 300
-    [Pet.Mouse]::mouse_event(2, 0, 0, 0, [System.UIntPtr]::Zero)
-    [Pet.Mouse]::mouse_event(4, 0, 0, 0, [System.UIntPtr]::Zero)`);
+    ${lines.join('\n    ')}`);
+}
+
+/** @param {{ x: number, y: number }} at */
+export function click(at) {
+  hand(at, 300, 'down', 'up');
 }
 
 /** Plain letters and Enter. @param {string} text */

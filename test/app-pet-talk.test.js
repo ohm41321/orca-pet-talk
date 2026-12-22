@@ -1025,12 +1025,55 @@ test('a click that is not for the pet gets no answer', async () => {
   assert.equal(world.shown, lines.poked[0]);
 });
 
-test('where the button cannot be told, the pet feels nothing', async () => {
-  const { world, wait, click } = await desk();
+test('where the button cannot be told, the pet feels nothing and does not look for it', async () => {
+  const { world, wait, click, timers } = await desk();
   world.button = null;
   await click();
   await wait(1);
   assert.equal(world.shown, null);
+  assert.deepEqual([...timers.values()], [250]);
+});
+
+test('a hand that rests on the pet is looked at less often, but still between any two ends of a click', async () => {
+  const { world, choose, wait, timers } = await desk();
+  const often = () => [...timers.values()];
+  world.pointer = ON_PET;
+  await wait(1);
+  assert.deepEqual(often(), [250, 30]);
+  await wait(MINUTE);
+  assert.deepEqual(often(), [250, 30]);
+
+  const look = [...timers].find(([, ms]) => ms === 30)?.[0];
+  world.button = { presses: 1, moves: 0, isDown: true };
+  look?.();
+  assert.deepEqual(often(), [250, 8], 'it may be the start of a drag');
+  world.button = { presses: 1, moves: 0, isDown: false };
+  await wait(1);
+  assert.equal(world.shown, lines.poked[0]);
+  assert.deepEqual(often(), [250, 30]);
+
+  choose(labels.rest);
+  await wait(0.25);
+  assert.deepEqual(often(), [250], 'at rest it has no answer to give');
+});
+
+test('a joke does not come back after a talk, but what an agent said does', async () => {
+  const { pet, world, agentSays, choose, wait, click } = await desk();
+  await click();
+  assert.equal(world.shown, lines.poked[0]);
+  choose('Talk to Mochi');
+  await wait(1);
+  assert.equal(world.shown, lines.listening);
+  pet.close();
+  await wait(1);
+  assert.equal(world.shown, null);
+
+  agentSays('Hm, the cache.');
+  choose('Talk to Mochi');
+  await wait(1);
+  pet.close();
+  await wait(1);
+  assert.equal(world.shown, 'Hm, the cache.');
 });
 
 // The gear

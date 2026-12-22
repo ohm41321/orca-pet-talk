@@ -188,6 +188,30 @@ test('a pet that was dragged is there at once, and Orca\'s files have the last w
   assert.deepEqual(at(), [281, 147], 'Orca did not move it after all');
 });
 
+test('dragged again before Orca wrote the first place down, the pet does not jump back to it', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
+  settingsOf(t).save('ui', { petSize: 200, uiZoomLevel: 0 });
+  savePosition('000001.log', 100, 100);
+  const { pet } = petIn();
+  const place = () => {
+    const now = pet.onScreen();
+    assert.ok(now);
+    return now;
+  };
+  const start = place().pet.x;
+  const first = place();
+  for (const x of [20, 40, 60]) pet.moved(first, { x, y: 0 });
+  const second = place();
+  for (const x of [80, 200]) pet.moved(second, { x, y: 0 });
+  assert.equal(place().pet.x, start + 260);
+  savePosition('000001.log', 161, 100);
+  assert.equal(place().pet.x, start + 260, 'the first one arrives');
+  savePosition('000001.log', 359, 100);
+  assert.equal(place().pet.x, start + 259, 'and the second one');
+  savePosition('000001.log', 161, 100);
+  assert.equal(place().pet.x, start + 61, 'from then on the files are right again');
+});
+
 test('a window in front hides the pet once it reaches into the box', () => {
   savePosition('000003.log', 0, 40); // the pet's box is 100,90 to 280,270
   const { pet, state } = petIn();

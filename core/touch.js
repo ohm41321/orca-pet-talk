@@ -6,6 +6,23 @@
 /** `presses` and `moves` only ever grow. `moves` leaves out those with the button down.
  * @typedef {{ presses: number, moves: number, isDown: boolean }} Button */
 
+/** Makes a `Button` where the system only tells whether it is down right now. A click between two looks is missed there. */
+export class Presses {
+  #presses = 0;
+  #moves = 0;
+  #wasDown = false;
+
+  /** @param {boolean} isDown @param {boolean} [wasPressed] the system knows of a press since the last look @returns {Button} */
+  look(isDown, wasPressed = false) {
+    const isNew = wasPressed || (isDown && !this.#wasDown);
+    if (isNew) this.#presses++;
+    // Nobody knows how far the hand came before it pressed, or went after it let go. So both count from where it is seen.
+    if (isNew || !isDown) this.#moves++;
+    this.#wasDown = isDown;
+    return { presses: this.#presses, moves: this.#moves, isDown };
+  }
+}
+
 /** `dragging` comes with every look while the pet is in the hand, `dragged` once, when it is let go. `place` is what `grab`
  * answered when the button went down, `by` the way from there.
  * @template P @typedef {{ kind: 'poked', place: P } | { kind: 'dragging'|'dragged', place: P, by: Point }} Touch */

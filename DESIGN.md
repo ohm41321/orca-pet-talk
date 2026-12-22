@@ -91,6 +91,7 @@ spriteRect(pet: Rect) -> Rect               // the part of the box that takes cl
 
 // core/touch.js             the owner clicks the pet or drags it
 /** @typedef {{ presses: number, moves: number, isDown: boolean }} Button */
+class Presses { look(isDown, wasPressed = false) -> Button }   // for Windows and Linux, which do not count presses themselves
 class Touches { isHeld; isDragging;
                 look({ now, pointer, button, grab }) -> { kind: 'poked', place } | { kind: 'dragging'|'dragged', place, by: { x, y } } | null }
 
@@ -129,7 +130,7 @@ new Listener({ petId, heard(speech), happened(happening) }).start() / .stop()
 isMicrophoneOn() -> Promise<boolean>   // rejects when it cannot be told
 
 // system/mouse.js
-leftButton() -> Button|null                 // null: not macOS, or it cannot be told
+leftButton() -> Button|null                 // null: it cannot be told, as without an X server
 
 // app/pet-talk.js
 new PetTalk({ persona, manner: string, voiceFolder: string|null }).start() / .stop()

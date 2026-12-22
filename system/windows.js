@@ -15,6 +15,9 @@ const OVERLAY = 0x20 | 0x80 | 0x0800_0000;
 const DWMWA_EXTENDED_FRAME_BOUNDS = 9;
 const DWMWA_CLOAKED = 14;
 const PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+const SM_SWAPBUTTON = 23;
+const VK_LBUTTON = 1;
+const VK_RBUTTON = 2;
 
 const win32 = native('The window list', (koffi) => {
   const user = koffi.load('user32.dll');
@@ -31,6 +34,8 @@ const win32 = native('The window list', (koffi) => {
     clientRect: user.func('int __stdcall GetClientRect(void *window, void *rect)'),
     toScreen: user.func('int __stdcall ClientToScreen(void *window, void *point)'),
     toFront: user.func('int __stdcall SetForegroundWindow(void *window)'),
+    keyState: user.func('int16_t __stdcall GetAsyncKeyState(int key)'),
+    metric: user.func('int __stdcall GetSystemMetrics(int index)'),
     attribute: compositor.func('int32_t __stdcall DwmGetWindowAttribute(void *window, uint32_t attribute, void *value, uint32_t size)'),
     openProcess: kernel.func('void * __stdcall OpenProcess(uint32_t access, int inherit, uint32_t pid)'),
     imageName: kernel.func('int __stdcall QueryFullProcessImageNameW(void *process, uint32_t flags, void *name, void *size)'),
@@ -91,6 +96,15 @@ export function windowsWindows(toDip) {
       if (find()) win32()?.toFront(handle);
     },
   };
+}
+
+/** The button that clicks. Windows asks for the one on the left of the mouse, which is the other one for a left hand. */
+export function leftKey() {
+  const api = win32();
+  if (!api) return null;
+  const state = api.keyState(api.metric(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON);
+  // Another program that asks can take `wasPressed` away, so it is only a help.
+  return { isDown: (state & 0x8000) !== 0, wasPressed: (state & 1) !== 0 };
 }
 
 /** @param {string} exe */

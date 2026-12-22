@@ -12,7 +12,7 @@ import { layout } from '../../core/placement.js';
 import { createOrcaWindows } from '../../system/orca-window.js';
 import { OrcaPet } from '../../system/orca-pet.js';
 import { mailbox, orcaData } from '../../system/paths.js';
-import { click, picture, screenshot, type } from './desktop.js';
+import { click, hand, picture, screenshot, type } from './desktop.js';
 
 if (!process.env.CI) throw new Error('This changes Orca’s settings and installs a pet. It is for a throwaway machine only.');
 const orca = process.env.ORCA ?? '';
@@ -127,45 +127,82 @@ const installed = spawnSync(process.execPath, ['install.js', 'mochi'], { cwd: ro
 assert.equal(installed.status, 0);
 await until('the mailbox', () => fs.existsSync(mailbox('mochi')), 60);
 
-console.log('4. An agent speaks');
-const line = 'Hmm, 100% sure? ลูกแมวว่าตรงนี้แปลก ๆ นะ';
-say(['--mood', 'shocked', '--keep', line], { ORCA_AGENT_SESSION_ID: 'no-such-chat-0001' });
-/** The paper of a shocked line, looked for where the bubble has to be. */
-const paper = [255, 242, 219];
-/** @param {string} name */
-function bubble(name) {
-  const now = pet.onScreen();
+/** Papers of a line, looked for where the bubble has to be. */
+const SHOCKED = [255, 242, 219];
+const SULKY = [240, 235, 250];
+/** @param {string} name @param {number[]} [paper] @param {import('../../app/pet-talk.js').Place|null} [now] */
+function bubble(name, paper = SHOCKED, now = pet.onScreen()) {
   assert.ok(now);
   const spot = layout(now.window, now.pet, { width: 200, height: 70 });
   const shot = picture(screenshot(path.join(pictures, name)));
   const area = { x: spot.x + 20, y: spot.y, width: 160, height: 60 };
   return { share: shot.share(area, paper), shot, middle: { x: area.x + 80, y: area.y + 35 } };
 }
+
+console.log('4. The owner clicks the pet and drags it');
+if (process.platform === 'darwin') console.log('    skipped: macOS lets no script click without a person’s permission');
+else {
+  // The pet has just started, and may still be saying hello.
+  await sleep(12_000);
+  const from = pet.onScreen();
+  assert.ok(from);
+  const at = { x: from.pet.x + from.pet.width * 0.55, y: from.pet.y + from.pet.height * 0.6 };
+  // As long as a quick click by a person.
+  hand(at, 1000, 'down', 60, 'up');
+  await sleep(1500);
+  const poked = bubble('3-poked', SULKY);
+  console.log('    paper after a click:', poked.share.toFixed(2));
+  assert.ok(poked.share > 0.3, 'no answer to a click');
+
+  await sleep(6000);
+  const by = { x: -420, y: -170 };
+  /** @param {number} part */
+  const along = (part) => ({ x: at.x + by.x * part, y: at.y + by.y * part });
+  hand(at, 600, 'down', 100, ...[0.1, 0.3, 0.5, 0.7, 0.9, 1].flatMap((part) => [along(part), 60]));
+  await sleep(1000);
+  const carried = { ...from, pet: { ...from.pet, x: from.pet.x + by.x, y: from.pet.y + by.y } };
+  const held = bubble('3-dragging', SHOCKED, carried);
+  hand('up');
+  console.log('    paper while it is dragged:', held.share.toFixed(2));
+  assert.ok(held.share > 0.3, 'the bubble is not on the head of a pet that is dragged');
+  const put = await until('Orca to write the new place down', () => {
+    const now = pet.onScreen();
+    return now && now.pet.x !== from.pet.x ? now : null;
+  }, 60);
+  const off = Math.hypot(put.pet.x - carried.pet.x, put.pet.y - carried.pet.y);
+  console.log('    from there to where Orca put it, in pixels:', off.toFixed(1));
+  assert.ok(off < 3, 'Orca put it somewhere else');
+  await sleep(6000);
+}
+
+console.log('5. An agent speaks');
+const line = 'Hmm, 100% sure? ลูกแมวว่าตรงนี้แปลก ๆ นะ';
+say(['--mood', 'shocked', '--keep', line], { ORCA_AGENT_SESSION_ID: 'no-such-chat-0001' });
 await sleep(6000);
-const shown = bubble('3-bubble');
+const shown = bubble('4-bubble');
 console.log('    paper where the bubble belongs:', shown.share.toFixed(2));
 assert.ok(shown.share > 0.3, 'no bubble above the pet');
 
-console.log('5. The owner answers, and Orca refuses a chat that does not exist');
+console.log('6. The owner answers, and Orca refuses a chat that does not exist');
 if (process.platform === 'darwin') console.log('    skipped: macOS lets no script click without a person’s permission');
 else {
   click(shown.middle);
   await sleep(1500);
-  bubble('4-writing');
+  bubble('5-writing');
   type('ok');
   await sleep(500);
   type('\n');
   await sleep(12000);
-  const failed = bubble('5-refused');
+  const failed = bubble('6-refused');
   assert.ok(failed.share > 0.3, 'the bubble went away with the answer');
 }
 
-console.log('6. Everything is taken out again');
+console.log('7. Everything is taken out again');
 const removed = spawnSync(process.execPath, ['uninstall.js', 'mochi'], { cwd: root, stdio: 'inherit' });
 assert.equal(removed.status, 0);
 await until('the mailbox to go', () => !fs.existsSync(mailbox('mochi')), 15);
 await sleep(1000);
-assert.ok(bubble('6-gone').share < 0.1, 'the bubble is still there');
+assert.ok(bubble('7-gone').share < 0.1, 'the bubble is still there');
 assert.ok(windows.find(), 'Orca is no longer running');
 await stopOrca();
 console.log('all steps passed');

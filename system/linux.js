@@ -16,6 +16,7 @@ const CLIENT_MESSAGE = 33; // XCB_CLIENT_MESSAGE
 const TO_WINDOW_MANAGER = (1 << 19) | (1 << 20); // XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY | _REDIRECT
 const EVERY_DESKTOP = 0xffff_ffff;
 const RETRY_MS = 5000;
+const LEFT_BUTTON = 1 << 8; // XCB_BUTTON_MASK_1, after the owner's own order of the buttons
 
 const ATOMS = ['_NET_CLIENT_LIST_STACKING', '_NET_CURRENT_DESKTOP', '_NET_WM_PID', '_NET_WM_STATE', '_NET_WM_STATE_HIDDEN',
   '_NET_WM_DESKTOP', '_GTK_FRAME_EXTENTS', '_NET_ACTIVE_WINDOW'];
@@ -40,6 +41,8 @@ const xcb = native('The X server', (koffi) => {
     geometryReply: reply('xcb_get_geometry_reply'),
     translate: lib.func('xcb_translate_coordinates', cookie, ['void *', 'uint32_t', 'uint32_t', 'int16_t', 'int16_t']),
     translateReply: reply('xcb_translate_coordinates_reply'),
+    pointer: lib.func('xcb_query_pointer', cookie, ['void *', 'uint32_t']),
+    pointerReply: reply('xcb_query_pointer_reply'),
     send: lib.func('xcb_send_event', cookie, ['void *', 'uint8_t', 'uint32_t', 'uint32_t', 'void *']),
     flush: lib.func('xcb_flush', 'int', ['void *']),
     /** @param {unknown} pointer @param {number} offset @param {'uint8_t'|'uint16_t'|'int16_t'|'uint32_t'} type @returns {number} */
@@ -56,28 +59,12 @@ const xcb = native('The X server', (koffi) => {
  */
 export function linuxWindows(toDip) {
   const exeOf = remember((pid) => exeIn('/proc', pid));
-  /** @type {XServer|null} */
-  let server = null;
   /** @type {OrcaProcess|null} */
   let orca = null;
-  let triedAt = -Infinity;
   let searchedAt = -Infinity;
   let window = 0;
   /** @type {boolean|null} */
   let canSee = null;
-
-  function connected() {
-    if (server?.isLost()) {
-      server.close();
-      server = null;
-    }
-    const now = performance.now();
-    if (!server && now - triedAt > RETRY_MS) {
-      triedAt = now;
-      server = XServer.open();
-    }
-    return server;
-  }
 
   function running() {
     if (orca && exeIn('/proc', orca.pid) === orca.exe) return orca;
@@ -121,13 +108,37 @@ export function linuxWindows(toDip) {
     running,
     isDisplayAsleep: () => isAsleep('/sys/class/drm'),
     focus() {
-      if (find()) server?.activate(window);
+      if (find()) connected()?.activate(window);
     },
   };
 }
 
+/** On Wayland the X server hears of the mouse only over X windows, which is where Orca's pet can be found at all.
+ * @returns {boolean|null} null without an X server */
+export function isLeftDown() {
+  return connected()?.isLeftDown() ?? null;
+}
+
 function isWayland() {
   return Boolean(process.env.WAYLAND_DISPLAY) || process.env.XDG_SESSION_TYPE === 'wayland';
+}
+
+/** @type {XServer|null} */
+let server = null;
+let triedAt = -Infinity;
+
+/** The connection that everything here shares. */
+function connected() {
+  if (server?.isLost()) {
+    server.close();
+    server = null;
+  }
+  const now = performance.now();
+  if (!server && now - triedAt > RETRY_MS) {
+    triedAt = now;
+    server = XServer.open();
+  }
+  return server;
 }
 
 /** One connection to the X server. */
@@ -195,6 +206,12 @@ class XServer {
       };
       yield { id, pid, isShown: !isHidden && isHere, rect: rect && rect.width > 0 && rect.height > 0 ? rect : null };
     }
+  }
+
+  /** @returns {boolean|null} */
+  isLeftDown() {
+    const { lib, connection, root } = this;
+    return this.#take(lib.pointerReply(connection, lib.pointer(connection, root), null), (reply) => (lib.read(reply, 24, 'uint16_t') & LEFT_BUTTON) !== 0);
   }
 
   /** Asks the window manager to give a window the keyboard. @param {number} window */
