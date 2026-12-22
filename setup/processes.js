@@ -122,12 +122,13 @@ function processes() {
 }
 
 /**
- * Values go in as environment variables: they need no quoting and keep every letter.
+ * Values go in as environment variables: they need no quoting and keep every letter. An error ends the script early;
+ * without the last line PowerShell would also call it a failure when a search at the end found nothing.
  * @param {string} script @param {Record<string, string>} [values]
  */
 export function powershell(script, values = {}) {
   const utf8 = '$ErrorActionPreference = "Stop"; [Console]::OutputEncoding = [Text.Encoding]::UTF8; ';
-  return execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', utf8 + script], {
+  return execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `${utf8}${script}\nexit 0`], {
     encoding: 'utf8', env: { ...process.env, ...values }, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
   });
 }
