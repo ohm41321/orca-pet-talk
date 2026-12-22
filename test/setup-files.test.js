@@ -7,6 +7,8 @@ import { newHome } from './setup-home.js';
 
 const START = '<!-- mochi-pet:start -->';
 const END = '<!-- mochi-pet:end -->';
+/** Rules as this project writes them. */
+const OURS = '# Mochi, the pet in Orca\n\nCall `mochi-say`.';
 const broken = { name: 'SetupError', message: /must be there once each.*Nothing was changed/ };
 
 test('one line is added once and taken out again', () => {
@@ -23,38 +25,46 @@ test('one line is added once and taken out again', () => {
 
 test('a block goes in and out without touching a byte around it', () => {
   for (const mine of ['', '# Mine\nrule\n', '\n\n# Mine\n\n\n', 'a\r\nb\r\n', 'caf\xe9 \xff\xfe\x00 \xe0\xb8\x82\n']) {
-    const once = withBlock(mine, 'mochi', 'rules\nmore\n');
+    const once = withBlock(mine, 'mochi', `${OURS}\nmore\n`);
     assert.ok(once.startsWith(mine));
     assert.equal(withoutBlock(once, 'mochi'), mine);
-    assert.equal(withBlock(once, 'mochi', 'rules\nmore\n'), once, 'a second install changes nothing');
+    assert.equal(withBlock(once, 'mochi', `${OURS}\nmore\n`), once, 'a second install changes nothing');
   }
 });
 
 test('a block keeps its place and the line ends of the file', () => {
-  assert.equal(withBlock(`a\r\n${START}\r\nold\r\n${END}\r\nb`, 'mochi', 'new\nrules'), `a\r\n${START}\r\nnew\r\nrules\r\n${END}\r\nb`);
+  assert.equal(withBlock(`a\r\n${START}\r\n${OURS.replaceAll('\n', '\r\n')}\r\n${END}\r\nb`, 'mochi', 'new\nrules'), `a\r\n${START}\r\nnew\r\nrules\r\n${END}\r\nb`);
 });
 
 test('a missing newline at the end does not glue the marker to the last line', () => {
-  const text = withBlock('my last rule', 'mochi', 'rules');
-  assert.equal(text, `my last rule\n${START}\nrules\n${END}\n`);
+  const text = withBlock('my last rule', 'mochi', OURS);
+  assert.equal(text, `my last rule\n${START}\n${OURS}\n${END}\n`);
   assert.equal(withoutBlock(text, 'mochi'), 'my last rule\n');
 });
 
 test('a block that is not surely ours is left alone', () => {
   const damaged = {
-    'end glued to the next rule': `a\n${START}\nrules\n${END}my rule\nmore of mine\n`,
-    'start glued to the rule before': `my rule${START}\nrules\n${END}\nmine\n`,
-    'both glued': `my rule${START}\nrules\n${END}my rule\n`,
-    'no end': `a\n${START}\nrules\nmine\n`,
-    'no start': `a\nrules\n${END}\nmine\n`,
-    'wrong order': `${END}\nmine\n${START}\n`,
-    'twice': `${START}\nrules\n${END}\nmine\n${START}\nrules\n${END}\n`,
-    'two starts': `${START}\n${START}\nrules\n${END}\n`,
+    'end glued to the next rule': `a\n${START}\n${OURS}\n${END}my rule\nmore of mine\n`,
+    'start glued to the rule before': `my rule${START}\n${OURS}\n${END}\nmine\n`,
+    'both glued': `my rule${START}\n${OURS}\n${END}my rule\n`,
+    'no end': `a\n${START}\n${OURS}\nmine\n`,
+    'no start': `a\n${OURS}\n${END}\nmine\n`,
+    'wrong order': `${END}\n${OURS}\n${START}\n`,
+    'twice': `${START}\n${OURS}\n${END}\nmine\n${START}\n${OURS}\n${END}\n`,
+    'two starts': `${START}\n${START}\n${OURS}\n${END}\n`,
   };
   for (const [what, text] of Object.entries(damaged)) {
     assert.throws(() => withoutBlock(text, 'mochi'), broken, what);
-    assert.throws(() => withBlock(text, 'mochi', 'rules'), broken, what);
+    assert.throws(() => withBlock(text, 'mochi', OURS), broken, what);
     assert.deepEqual(blocksIn(text), ['mochi'], what);
+  }
+});
+
+test('the same markers around somebody else\'s lines are not ours', () => {
+  for (const text of [`a\n${START}\nmy own notes about mochi-say\n${END}\n`, `${START}\nmy own notes\n`]) {
+    assert.deepEqual(blocksIn(text), []);
+    assert.equal(withoutBlock(text, 'mochi'), text);
+    assert.throws(() => withBlock(text, 'mochi', OURS), SetupError);
   }
 });
 
@@ -62,13 +72,14 @@ test('markers in the owner\'s own sentences are only words', () => {
   const text = `The part from \`${START}\` to \`${END}\` is made by a script.\n`;
   assert.deepEqual(blocksIn(text), []);
   assert.equal(withoutBlock(text, 'mochi'), text);
-  assert.equal(withoutBlock(withBlock(text, 'mochi', 'rules'), 'mochi'), text);
+  assert.equal(withoutBlock(withBlock(text, 'mochi', OURS), 'mochi'), text);
 });
 
 test('other pets\' blocks stay', () => {
-  const text = withBlock(withBlock('mine\n', 'mochi', 'a'), 'mochi-2', 'b');
+  const second = OURS.replace('mochi-say', 'mochi-2-say');
+  const text = withBlock(withBlock('mine\n', 'mochi', OURS), 'mochi-2', second);
   assert.deepEqual(blocksIn(text), ['mochi', 'mochi-2']);
-  assert.equal(withoutBlock(text, 'mochi'), withBlock('mine\n', 'mochi-2', 'b'));
+  assert.equal(withoutBlock(text, 'mochi'), withBlock('mine\n', 'mochi-2', second));
 });
 
 test('a persona cannot end the block early', () => {
@@ -83,7 +94,7 @@ test('editing keeps the bytes, the mode and the link', async (t) => {
   const file = at('.codex', 'AGENTS.md');
   if (!link(t, at('dotfiles', 'AGENTS.md'), file)) return;
 
-  const change = (/** @type {string} */ text) => withBlock(text, 'mochi', 'rules');
+  const change = (/** @type {string} */ text) => withBlock(text, 'mochi', OURS);
   checkEdit(file, change);
   await edit(file, change);
   assert.ok(fs.lstatSync(file).isSymbolicLink());
@@ -100,11 +111,11 @@ test('a file that cannot be changed is named, and stays as it is', async (t) => 
   const add = (/** @type {string} */ text) => withLine(text, '@mochi-pet.md');
   const file = at('CLAUDE.md');
 
-  fs.writeFileSync(file, `a\n${START}\n`);
+  fs.writeFileSync(file, `a\n${START}\n${OURS}\n`);
   const problem = new RegExp(`CLAUDE\\.md: the lines ${START}`);
   assert.throws(() => checkEdit(file, (text) => withoutBlock(text, 'mochi')), { name: 'SetupError', message: problem });
   await assert.rejects(edit(file, (text) => withoutBlock(text, 'mochi')), SetupError);
-  assert.equal(fs.readFileSync(file, 'utf8'), `a\n${START}\n`);
+  assert.equal(fs.readFileSync(file, 'utf8'), `a\n${START}\n${OURS}\n`);
 
   fs.writeFileSync(file, Buffer.from('\ufeffmine\r\n', 'utf16le'));
   assert.throws(() => checkEdit(file, add), { name: 'SetupError', message: /UTF-16/ });

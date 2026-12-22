@@ -7,16 +7,13 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { native } from './native.js';
 
-/** @returns {Promise<boolean>} false when it cannot be told */
+const run = promisify(execFile);
+
+/** Rejects when it cannot be told. @returns {Promise<boolean>} */
 export async function isMicrophoneOn() {
-  try {
-    if (process.platform === 'darwin') return isMacRecording();
-    if (process.platform === 'win32') return isInUse(await consentStore(), Date.now() - os.uptime() * 1000);
-    if (process.platform === 'linux') return isCapturing('/proc/asound');
-  } catch {
-    // Not worth keeping the pet silent for.
-  }
-  return false;
+  if (process.platform === 'darwin') return isMacRecording();
+  if (process.platform === 'win32') return isInUse(await consentStore(), Date.now() - os.uptime() * 1000);
+  return isCapturing('/proc/asound') || soundServerRecords();
 }
 
 // macOS
@@ -37,7 +34,8 @@ const audio = native('The microphone state', (koffi) => {
  * their output as "input". Only both together mean that someone is recorded.
  */
 function isMacRecording() {
-  const devices = numbersOf(SYSTEM_OBJECT, 'dev#') ?? []; // kAudioHardwarePropertyDevices
+  const devices = numbersOf(SYSTEM_OBJECT, 'dev#'); // kAudioHardwarePropertyDevices
+  if (!devices) throw new Error('CoreAudio gives no list of devices');
   const isRunning = devices.some((device) =>
     (numbersOf(device, 'stm#', 'inpt')?.length ?? 0) > 0 // kAudioDevicePropertyStreams, kAudioObjectPropertyScopeInput
     && numbersOf(device, 'gone')?.[0] === 1); // kAudioDevicePropertyDeviceIsRunningSomewhere
@@ -75,7 +73,12 @@ const EPOCH_MS = 11_644_473_600_000;
 
 async function consentStore() {
   const reg = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'reg.exe');
-  return (await promisify(execFile)(reg, ['query', CONSENT_STORE, '/s'], { windowsHide: true, timeout: 5000, maxBuffer: 1 << 24 })).stdout;
+  try {
+    return (await run(reg, ['query', CONSENT_STORE, '/s'], { windowsHide: true, timeout: 5000, maxBuffer: 1 << 24 })).stdout;
+  } catch (error) {
+    if (/** @type {{ code?: unknown }} */ (error).code === 1) return ''; // no app has used a microphone yet
+    throw error;
+  }
 }
 
 /**
@@ -99,7 +102,17 @@ export function isInUse(registry, bootedAt) {
  */
 export function isCapturing(asound) {
   /** @param {string} folder @param {RegExp} names */
-  const inside = (folder, names) => fs.readdirSync(folder).filter((name) => names.test(name)).map((name) => path.join(folder, name));
+  const inside = (folder, names) => (fs.existsSync(folder) ? fs.readdirSync(folder) : []).filter((name) => names.test(name)).map((name) => path.join(folder, name));
   return inside(asound, /^card\d+$/).flatMap((card) => inside(card, /^pcm\d+c$/)).flatMap((device) => inside(device, /^sub\d+$/))
     .some((stream) => /^state:\s*RUNNING/m.test(fs.readFileSync(path.join(stream, 'status'), 'utf8')));
+}
+
+/** A Bluetooth headset is no ALSA device. PulseAudio knows it, and so does PipeWire, which answers the same command. */
+async function soundServerRecords() {
+  try {
+    return (await run('pactl', ['list', 'short', 'source-outputs'], { timeout: 3000 })).stdout.trim() !== '';
+  } catch (error) {
+    if (/** @type {{ killed?: boolean }} */ (error).killed) throw error;
+    return false; // not installed, or no sound server runs
+  }
 }

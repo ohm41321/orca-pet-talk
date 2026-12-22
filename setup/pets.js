@@ -5,10 +5,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { mailbox } from '../system/paths.js';
 import { commandFiles, isOurCommand } from './commands.js';
-import { SetupError, edit } from './files.js';
+import { SetupError, edit, remove, rename } from './files.js';
 import { forgetLogin, menuFiles } from './menu.js';
-import { apps, bytesOf, commands, namesIn, programOf, resourcesOf, settings } from './places.js';
-import { stop } from './processes.js';
+import { apps, bytesOf, commands, namesIn, resourcesOf, settings, workshop } from './places.js';
+import { stop, stopStray } from './processes.js';
 import { edits, isOurRules, petsInRules, rulesFile } from './rules.js';
 
 const isMac = process.platform === 'darwin';
@@ -43,25 +43,62 @@ export function stopApp(app) {
   return stop(app, { answersQuit: fs.existsSync(path.join(resourcesOf(app), 'character')) });
 }
 
+/** Also when its app folder was deleted while it ran. @param {string} id */
+export async function stopPet(id) {
+  for (const app of appsOf(id)) await stopApp(app);
+  const pid = Number(bytesOf(path.join(mailbox(id), 'alive')));
+  if (pid) await stopStray(pid);
+}
+
 /**
- * Removes everything of one pet but its lines in the owner's files.
+ * Removes everything of one pet but its lines in the owner's files. What cannot be removed does not keep the rest from it.
  * @param {string} id @returns {Promise<string[]>} what was removed
  */
 export async function removePet(id) {
-  const old = appsOf(id);
-  for (const app of old) await stopApp(app);
+  await stopPet(id);
   forgetLogin(id);
+  /** @type {string[]} */
+  const removed = [];
+  /** @type {string[]} */
+  const problems = [];
+  const attempt = async (/** @type {string} */ file, /** @type {() => void|Promise<void>} */ step) => {
+    try {
+      await step();
+      removed.push(file);
+    } catch (error) {
+      problems.push(`${file}: cannot be removed (${error instanceof Error ? error.message : error})`);
+    }
+  };
+  for (const app of appsOf(id)) await attempt(app, () => removeApp(app));
   const files = [
-    ...old,
     ...menuFiles(id),
     ...commandFiles(id).filter(isOurCommand),
     ...[rulesFile(id)].filter((file) => isOurRules(file, id)),
-    ...[path.join(settings(), `${id}-pet-talk`)].filter((folder) => fs.existsSync(folder)),
+    ...[path.join(settings(), `${id}-pet-talk`)].filter(isOurSettings),
+    ...[mailbox(id)].filter(isOurMailbox),
   ];
-  for (const file of files) remove(file);
+  for (const file of files) await attempt(file, () => remove(file));
   forgetSwiftSettings(id);
-  if (fs.existsSync(mailbox(id))) remove(mailbox(id));
-  return files;
+  if (problems.length) throw new SetupError(problems.join('\n  '));
+  return removed;
+}
+
+/** Moved away in one step first: half an app would no longer show whose it is, and nobody could take it out. @param {string} app */
+async function removeApp(app) {
+  fs.mkdirSync(workshop(), { recursive: true });
+  const place = path.join(workshop(), `gone-${process.pid}-${path.basename(app)}`);
+  await rename(app, place);
+  remove(place);
+  if (!namesIn(workshop()).length) remove(workshop());
+}
+
+/** Electron makes these in the settings folder of every app. @param {string} folder */
+const isOurSettings = (folder) => ['settings.json', 'Local State', 'Preferences'].some((name) => fs.existsSync(path.join(folder, name)));
+
+/** @param {string} folder */
+function isOurMailbox(folder) {
+  return Boolean(fs.lstatSync(folder, { throwIfNoEntry: false })?.isDirectory())
+    && namesIn(folder).every((name) => name === 'alive' || /^draft\.|\.say$/.test(name));
 }
 
 /** The old version's settings. @param {string} id */
@@ -72,15 +109,6 @@ export function forgetSwiftSettings(id) {
     execFileSync('/usr/bin/defaults', ['delete', file], { stdio: 'ignore' }); // or the system goes on remembering them
   } catch {}
   fs.rmSync(`${file}.plist`, { force: true });
-}
-
-/** @param {string} file */
-function remove(file) {
-  try {
-    fs.rmSync(file, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
-  } catch (error) {
-    throw new SetupError(`${file}: cannot be removed (${error instanceof Error ? error.message : error})`);
-  }
 }
 
 /**

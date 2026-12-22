@@ -19,7 +19,8 @@ test('each fixed line is recorded once', (t) => {
   const lines = recordings(readPersona(fs.readFileSync(at('khanom', 'character.json'), 'utf8')));
 
   // Node stands in for a text-to-speech program: it is the one program that is surely there.
-  const program = `"${process.execPath}" -e "fs.writeFileSync(process.env.OUT, process.env.LINE)"`;
+  const [line, out] = process.platform === 'win32' ? ['!LINE!', '!OUT!'] : ['$LINE', '$OUT'];
+  const program = `"${process.execPath}" -e "fs.writeFileSync(process.argv[2], process.argv[1])" "${line}" "${out}"`;
   const { status, stdout, stderr } = record(at('khanom'), program);
   assert.equal(status, 0, stderr);
   assert.equal(stdout.trim().split(/\r?\n/).length, lines.length);
@@ -34,6 +35,25 @@ test('each fixed line is recorded once', (t) => {
     assert.ok(failed.stderr.startsWith(`finished-1: ${trouble}`), failed.stderr);
   }
   assert.deepEqual(fs.readdirSync(at('khanom', 'voice')).sort(), names);
+});
+
+test('a line cannot run as a command', (t) => {
+  const { at } = newHome(t);
+  fs.cpSync(path.join(project, 'characters', 'mochi'), at('mochi'), { recursive: true });
+  const persona = JSON.parse(fs.readFileSync(at('mochi', 'character.json'), 'utf8'));
+  const evil = `x" & echo gone>"${at('evil')}" & "$(touch '${at('evil')}')`;
+  persona.voice = { finished: [evil] };
+  fs.writeFileSync(at('mochi', 'character.json'), JSON.stringify(persona));
+  const [first] = recordings(readPersona(JSON.stringify(persona)));
+  assert.equal(first.text, evil);
+
+  const isWindows = process.platform === 'win32';
+  const save = `"${process.execPath}" -e "fs.writeFileSync(process.env.OUT, process.env.LINE)"`;
+  const { status, stderr } = record(at('mochi'), `${save} ${isWindows ? '"!LINE!"' : '"$LINE"'}`);
+  assert.equal(status, 0, stderr);
+  assert.equal(fs.readFileSync(at('mochi', 'voice', `${first.file}.m4a`), 'utf8'), evil);
+  assert.ok(!fs.existsSync(at('evil')));
+  if (isWindows) assert.match(record(at('mochi'), `${save} "%LINE%"`).stderr, /Write !LINE!/);
 });
 
 test('the app gets the character and its recordings, nothing else', (t) => {

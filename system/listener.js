@@ -14,6 +14,9 @@ import { TreeWatcher } from './watch-tree.js';
 
 /** A line nobody could show for this long was about something that is over. */
 const STALE_MS = 120_000;
+/** The say command takes a mailbox where this file is five minutes old for one that a crash or a shutdown left behind. */
+const ALIVE = 'alive';
+const ALIVE_EVERY_MS = 30_000;
 /** Every Claude line but the first few names the folder. A longer beginning without one will not get one. */
 const HEAD_ENOUGH = 64 * 1024;
 
@@ -33,6 +36,7 @@ export class Listener {
   /** @type {fs.FSWatcher|null} */
   #mailboxWatcher = null;
   #mailboxIdentity = 0;
+  #aliveAt = 0;
   #hasComplained = false;
   /** @type {NodeJS.Timeout|undefined} */
   #timer;
@@ -106,13 +110,30 @@ export class Listener {
       return false;
     }
     const { ino } = fs.lstatSync(this.#mailbox);
-    if (this.#mailboxWatcher && ino === this.#mailboxIdentity) return true;
-    this.#leaveMailbox();
-    fs.chmodSync(this.#mailbox, 0o700);
-    this.#mailboxWatcher = fs.watch(this.#mailbox, () => this.#visitMailbox());
-    this.#mailboxWatcher.on('error', () => this.#leaveMailbox());
-    this.#mailboxIdentity = ino;
+    if (ino !== this.#mailboxIdentity) {
+      this.#leaveMailbox();
+      fs.chmodSync(this.#mailbox, 0o700);
+      this.#mailboxIdentity = ino;
+      this.#aliveAt = 0;
+    }
+    if (Math.abs(Date.now() - this.#aliveAt) >= ALIVE_EVERY_MS) {
+      this.#aliveAt = Date.now();
+      // The number lets the installer end an app whose folder is gone.
+      fs.writeFileSync(path.join(this.#mailbox, ALIVE), `${process.pid}\n`, { mode: 0o600 });
+    }
+    if (!this.#mailboxWatcher) this.#watchMailbox();
     return true;
+  }
+
+  /** Without a watch, as when Linux has none left, a line waits for the next visit. */
+  #watchMailbox() {
+    try {
+      this.#mailboxWatcher = fs.watch(this.#mailbox, () => this.#visitMailbox());
+      this.#mailboxWatcher.on('error', () => this.#leaveMailbox());
+    } catch (error) {
+      if (!this.#hasComplained) console.error(`${this.#mailbox} cannot be watched:`, error);
+      this.#hasComplained = true;
+    }
   }
 
   #leaveMailbox() {

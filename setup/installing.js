@@ -4,9 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { findCharacter, readCharacter } from './characters.js';
 import { commandFiles, commandOf, isOurCommand, writeCommand } from './commands.js';
-import { SetupError, checkEdit, codeOf, edit, rename, replace } from './files.js';
+import { SetupError, checkEdit, codeOf, edit, remove, rename, replace } from './files.js';
 import { addToMenu } from './menu.js';
-import { appsOf, findPets, forgetSwiftSettings, petOf, removePet, stopApp } from './pets.js';
+import { appsOf, findPets, forgetSwiftSettings, petOf, removePet, stopApp, stopPet } from './pets.js';
 import { appOf, apps, claude, commands, workshop } from './places.js';
 import { start } from './processes.js';
 import { edits, fillRules, isOurRules, rulesFile, windowsRule } from './rules.js';
@@ -29,16 +29,17 @@ export async function installPet({ character, starts, build }) {
 
   console.log(`Building ${name} Pet Talk …`);
   const work = workshop();
-  clear(work); // an interrupted run may have left it
+  remove(work); // an interrupted run may have left it
   fs.mkdirSync(work);
   try {
     const built = await build({ persona, character: folder, work });
     // The same pet under another name counts as old too, and so does another pet that has this name.
     const old = [...appsOf(id), ...(fs.existsSync(app) && petOf(app) !== id ? [app] : [])];
-    for (const each of [...old, ...others.flatMap(appsOf)]) await stopApp(each);
+    for (const each of [id, ...others]) await stopPet(each);
+    for (const each of old) await stopApp(each);
     await swap(built, app, old, work);
   } finally {
-    await tolerate('Something is left in the way', () => clear(work));
+    await tolerate('Something is left in the way', () => remove(work));
   }
 
   for (const other of others) {
@@ -121,9 +122,4 @@ async function tolerate(trouble, step) {
   } catch (error) {
     console.error(`${trouble}: ${error instanceof Error ? error.message : error}`);
   }
-}
-
-/** @param {string} folder */
-export function clear(folder) {
-  fs.rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }

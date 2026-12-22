@@ -73,7 +73,8 @@ node make-voice.js mochi 'say -o "$OUT" "$LINE"'     # macOS's own voice, as an 
 node install.js mochi                                # then switch "Voice" on in the menu
 ```
 
-The command runs once per fixed line, with the text in `LINE` and the file to write in `OUT`. You can also put recordings into the
+The command runs once per fixed line, with the text in `LINE` and the file to write in `OUT` (on Windows write `!LINE!` and `!OUT!`).
+You can also put recordings into the
 character's `voice/` folder by hand (`finished-1.m4a`, `question-1.mp3`, `reminder-1.wav`, ...). The pet keeps quiet while an app
 uses the microphone, while the screen is locked, and after half an hour without a touch of mouse or keyboard.
 

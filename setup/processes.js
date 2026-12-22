@@ -63,25 +63,38 @@ export async function stop(app, { answersQuit = true, patience = 5000 } = {}) {
   if (answersQuit) {
     spawnSync(program, [...startArguments(app), '--quit'], { stdio: 'ignore', timeout: patience, killSignal: 'SIGKILL', env: environment() });
   } else {
-    end(program, 'SIGTERM');
+    kill(running(program), 'SIGTERM');
   }
   if (await isGone(program, until)) return;
-  end(program, 'SIGKILL');
+  kill(running(program), 'SIGKILL');
   if (!(await isGone(program, Date.now() + 5000))) throw new SetupError(`${app} is running and cannot be closed. Close it and run this again.`);
 }
 
+/** Ends an app whose folder is gone, so that it cannot be asked. @param {number} pid nothing happens when this is no pet */
+export async function stopStray(pid) {
+  const find = () => processes().filter((each) => each.pid === pid).map((each) => each.pid);
+  for (const signal of /** @type {const} */ (['SIGTERM', 'SIGKILL'])) {
+    kill(find(), signal);
+    if (await areGone(find, Date.now() + 5000)) return;
+  }
+  throw new SetupError(`the pet with the process number ${pid} cannot be closed. Close it and run this again.`);
+}
+
 /** @param {string} program @param {number} until */
-async function isGone(program, until) {
-  while (running(program).length) {
+const isGone = (program, until) => areGone(() => running(program), until);
+
+/** @param {() => number[]} find @param {number} until */
+async function areGone(find, until) {
+  while (find().length) {
     if (Date.now() > until) return false;
     await sleep(100);
   }
   return true;
 }
 
-/** @param {string} program @param {NodeJS.Signals} signal */
-function end(program, signal) {
-  for (const pid of running(program)) {
+/** @param {number[]} pids @param {NodeJS.Signals} signal */
+function kill(pids, signal) {
+  for (const pid of pids) {
     try {
       process.kill(pid, signal);
     } catch {} // gone in the meantime
@@ -108,7 +121,9 @@ function processes() {
   if (process.platform === 'linux') {
     return namesIn('/proc').filter((name) => /^\d+$/.test(name)).flatMap((pid) => {
       try {
-        return [{ pid: Number(pid), program: fs.readlinkSync(`/proc/${pid}/exe`) }];
+        // A program goes on running when its file is deleted.
+        const program = fs.readlinkSync(`/proc/${pid}/exe`).replace(/ \(deleted\)$/, '');
+        return path.basename(program) === 'PetTalk' ? [{ pid: Number(pid), program }] : [];
       } catch {
         return []; // another user's, or gone
       }

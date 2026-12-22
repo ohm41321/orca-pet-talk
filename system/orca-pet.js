@@ -3,10 +3,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { latestInLog, latestInTable } from '../core/pet-position.js';
+import { latestInLog, latestInTable } from '../core/leveldb.js';
+import { POSITION_KEY, positionIn } from '../core/pet-position.js';
 import { petRect } from '../core/placement.js';
 import { orcaData } from './paths.js';
 
+/** @import { Change } from '../core/leveldb.js' */
 /** @import { PetState, Rect } from '../core/placement.js' */
 /** @import { OrcaWindows } from './orca-window.js' */
 
@@ -25,13 +27,15 @@ export class OrcaPet {
   /** @type {Position|null} */
   #position = null;
   #positionStamp = '';
+  /** What each table says. A table is never changed, only replaced by one with another name. @type {Map<string, Change|null>} */
+  #tables = new Map();
 
   /**
    * @param {object} options
    * @param {OrcaWindows} options.windows
    * @param {() => Rect} options.workArea where Orca is taken to be when nobody may look at windows
-   * @param {{ get(): Position|null, set(position: Position): void }} options.remembered the pet's last known position: Orca's
-   *    files can hold it compressed, where it is not always readable
+   * @param {{ get(): Position|null, set(position: Position): void }} options.remembered the pet's last known position, for
+   *    when Orca's files cannot be read
    */
   constructor({ windows, workArea, remembered }) {
     this.#windows = windows;
@@ -69,10 +73,11 @@ export class OrcaPet {
   #readPosition() {
     const folder = path.join(orcaData(), 'Local Storage', 'leveldb');
     try {
-      const files = fs.readdirSync(folder).filter((name) => /\.(log|ldb)$/.test(name)).sort().reverse();
+      const files = fs.readdirSync(folder).filter((name) => /\.(log|ldb)$/.test(name));
       const stamp = files.map((name) => stampOf(path.join(folder, name))).join();
       if (stamp === this.#positionStamp) return;
-      const found = positionIn(folder, files);
+      const value = this.#latestPosition(folder, files)?.value;
+      const found = value ? positionIn(value) : null;
       this.#positionStamp = stamp;
       if (!found) return;
       this.#position = found;
@@ -80,6 +85,25 @@ export class OrcaPet {
     } catch {
       // Orca is tidying up, or Windows keeps a file locked. The last position holds until the next look.
     }
+  }
+
+  /**
+   * The logs are ahead of the tables, which are written from them. A table that cannot be read throws: it may be the one
+   * with the newest position, and an older one would be wrong.
+   * @param {string} folder @param {string[]} files
+   */
+  #latestPosition(folder, files) {
+    const logs = files.filter((name) => name.endsWith('.log'));
+    const inLogs = newest(logs.map((name) => latestInLog(fs.readFileSync(path.join(folder, name)), POSITION_KEY)));
+    if (inLogs) return inLogs;
+    const tables = new Map();
+    for (const name of files.filter((name) => name.endsWith('.ldb'))) {
+      const file = path.join(folder, name);
+      const id = `${file}:${stampOf(file)}`;
+      tables.set(id, this.#tables.has(id) ? this.#tables.get(id) : latestInTable(fs.readFileSync(file), POSITION_KEY));
+    }
+    this.#tables = tables;
+    return newest([...tables.values()]);
   }
 
   #readSettings() {
@@ -102,15 +126,9 @@ export class OrcaPet {
   }
 }
 
-/** The newest `.log` file is ahead of the tables, which are written from it. @param {string} folder @param {string[]} files newest first */
-function positionIn(folder, files) {
-  for (const [kind, latest] of /** @type {const} */ ([['.log', latestInLog], ['.ldb', latestInTable]])) {
-    for (const name of files.filter((name) => name.endsWith(kind))) {
-      const found = latest(fs.readFileSync(path.join(folder, name)));
-      if (found) return found;
-    }
-  }
-  return null;
+/** @param {(Change|null)[]} changes */
+function newest(changes) {
+  return changes.reduce((latest, change) => (latest && change && latest.sequence > change.sequence ? latest : change ?? latest), null);
 }
 
 function activeProfile() {

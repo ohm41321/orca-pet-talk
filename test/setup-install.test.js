@@ -4,8 +4,9 @@ import { once } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { installPet } from '../setup/installing.js';
-import { appOf, commands, programOf, resourcesOf } from '../setup/places.js';
+import { appOf, commands, programOf, resourcesOf, settings } from '../setup/places.js';
 import { findPets } from '../setup/pets.js';
 import { running, stop } from '../setup/processes.js';
 import { mailbox } from '../system/paths.js';
@@ -55,6 +56,9 @@ function snapshot(folder) {
 function silence(t) {
   t.mock.method(console, 'log', () => {});
 }
+
+/** What marks a block as ours. @param {Pet} pet */
+const ourRules = ({ id, name }) => `# ${name}, the pet in Orca\n\nCall \`${id}-say\`.\n`;
 
 const CLAUDE = Buffer.from('@my-own.md\n\nBe kind.\n\xff\xe9', 'latin1');
 const AGENTS = Buffer.from('# Rules\r\n\r\n- mine \xe0\xb8\x82\r\n', 'latin1');
@@ -135,7 +139,7 @@ test('everything in the way is named before anything is changed', async (t) => {
   const { at } = homeWithAgents(t);
   const [old, pet] = [{ id: newId(), name: 'Old' }, { id: newId(), name: 'Mochi' }];
   await install(character(at('old'), old));
-  fs.writeFileSync(at('.codex', 'AGENTS.md'), `<!-- ${old.id}-pet:start -->\nrules\n<!-- ${old.id}-pet:end -->my own rule\n`);
+  fs.writeFileSync(at('.codex', 'AGENTS.md'), `<!-- ${old.id}-pet:start -->\n${ourRules(old)}<!-- ${old.id}-pet:end -->my own rule\n`);
   fs.writeFileSync(path.join(commands(), `${pet.id}-say`), 'my own script');
   fs.writeFileSync(at('.claude', `${pet.id}-pet.md`), '# My own notes\n');
   const folder = character(at('new'), pet);
@@ -183,6 +187,8 @@ test('the owner\'s files with similar names are not ours', async (t) => {
     [at('.claude', 'dog-pet.md')]: '# My dog, the pet at home\n',
     [path.join(commands(), 'dog-say')]: '#!/bin/sh\necho woof\n',
     [path.join(appOf({ id: 'dog', name: 'Dog' }), 'readme.txt')]: 'mine',
+    [path.join(settings(), 'dog-pet-talk', 'letters.txt')]: 'mine',
+    [at('.codex', 'AGENTS.md')]: '<!-- dog-pet:start -->\nWalk the dog, the pet in Orca Street.\n<!-- dog-pet:end -->\n',
   };
   for (const [file, text] of Object.entries(mine)) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -196,13 +202,19 @@ test('the owner\'s files with similar names are not ours', async (t) => {
     assert.match(stderr, message);
   }
   assert.deepEqual(snapshot(at()), before);
+
+  // Another pet leaves them alone too. One with the same id has to be told apart first.
+  await install(character(at('a'), { id: newId(), name: 'Mochi' }));
+  assert.equal(uninstall().status, 0);
+  for (const [file, text] of Object.entries(mine)) assert.equal(fs.readFileSync(file, 'utf8'), text);
+  await assert.rejects(install(character(at('b'), { id: 'dog', name: 'Dog' })), /AGENTS\.md: the lines between .* were not made by this installer/);
 });
 
 test('a damaged block is reported and does not keep the rest from going', async (t) => {
   const { at } = homeWithAgents(t);
   const pet = { id: newId(), name: 'Mochi' };
   await install(character(at('a'), pet));
-  const damaged = `<!-- ${pet.id}-pet:start -->\nrules\n<!-- ${pet.id}-pet:end -->my own rule\nand another\n`;
+  const damaged = `<!-- ${pet.id}-pet:start -->\n${ourRules(pet)}<!-- ${pet.id}-pet:end -->my own rule\nand another\n`;
   fs.writeFileSync(at('.codex', 'AGENTS.md'), damaged);
   const { status, stderr } = uninstall(pet.id);
   assert.equal(status, 1);
@@ -215,13 +227,70 @@ test('settings and the mailbox go with the pet', async (t) => {
   const { at } = homeWithAgents(t);
   const pet = { id: newId(), name: 'Mochi' };
   await install(character(at('a'), pet));
-  const { settings } = await import('../setup/places.js');
   const own = path.join(settings(), `${pet.id}-pet-talk`);
   for (const folder of [own, mailbox(pet.id)]) fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(path.join(own, 'settings.json'), '{}');
+  fs.writeFileSync(path.join(mailbox(pet.id), '1-1.say'), 'x');
   t.after(() => fs.rmSync(mailbox(pet.id), { recursive: true, force: true }));
   assert.equal(uninstall(pet.id).status, 0);
   assert.ok(!fs.existsSync(own));
   assert.ok(!fs.existsSync(mailbox(pet.id)));
+});
+
+test('an app that can only be removed in part is gone all the same, and can be installed again', { skip: process.platform === 'win32' }, async (t) => {
+  const { at } = homeWithAgents(t);
+  const pet = { id: newId(), name: 'Mochi' };
+  await install(character(at('a'), pet));
+  fs.mkdirSync(path.join(appOf(pet), 'locked'));
+  fs.writeFileSync(path.join(appOf(pet), 'locked', 'file'), '');
+  fs.chmodSync(path.join(appOf(pet), 'locked'), 0o500);
+  t.after(() => spawnSync('chmod', ['-R', 'u+w', at()]));
+
+  const { status, stderr } = uninstall();
+  assert.equal(status, 1);
+  assert.match(stderr, /cannot be removed \(/);
+  assert.ok(!fs.existsSync(appOf(pet)));
+  assert.deepEqual(findPets(), [], 'the rest is taken out all the same');
+  spawnSync('chmod', ['-R', 'u+w', at()]);
+  await install(character(at('a'), pet));
+  assert.equal(uninstall().status, 0);
+  assert.deepEqual(fs.readdirSync(path.dirname(appOf(pet))).filter((name) => name.includes('installing')), []);
+});
+
+test('an app whose folder was deleted while it ran is ended', { skip: process.platform === 'win32' && 'Windows keeps the folder' }, async (t) => {
+  const { at } = homeWithAgents(t);
+  const pet = { id: newId(), name: 'Mochi' };
+  await install(character(at('a'), pet));
+  fs.rmSync(programOf(appOf(pet)));
+  fs.copyFileSync(process.execPath, programOf(appOf(pet)), fs.constants.COPYFILE_FICLONE);
+  fs.chmodSync(programOf(appOf(pet)), 0o755);
+  if (spawnSync(programOf(appOf(pet)), ['--version']).status !== 0) return t.skip('this Node does not run from another folder');
+  const child = spawn(programOf(appOf(pet)), ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+  t.after(() => child.kill('SIGKILL'));
+  await once(child, 'spawn');
+  fs.mkdirSync(mailbox(pet.id), { mode: 0o700 });
+  t.after(() => fs.rmSync(mailbox(pet.id), { recursive: true, force: true }));
+  fs.writeFileSync(path.join(mailbox(pet.id), 'alive'), `${child.pid}\n`);
+  fs.rmSync(appOf(pet), { recursive: true });
+
+  const ended = once(child, 'exit');
+  assert.equal(uninstall(pet.id).status, 0);
+  assert.ok(await Promise.race([ended, sleep(5000, null, { ref: false })]), 'it still runs');
+  assert.ok(!fs.existsSync(mailbox(pet.id)));
+});
+
+test('a number in the mailbox that is not a pet’s is left alone', async (t) => {
+  const { at } = homeWithAgents(t);
+  const pet = { id: newId(), name: 'Mochi' };
+  await install(character(at('a'), pet));
+  fs.mkdirSync(mailbox(pet.id), { recursive: true });
+  t.after(() => fs.rmSync(mailbox(pet.id), { recursive: true, force: true }));
+  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+  t.after(() => child.kill('SIGKILL'));
+  await once(child, 'spawn');
+  fs.writeFileSync(path.join(mailbox(pet.id), 'alive'), `${child.pid}\n`);
+  assert.equal(uninstall(pet.id).status, 0);
+  assert.equal(child.exitCode ?? child.signalCode, null);
 });
 
 test('only the program at exactly this path is ended', async (t) => {

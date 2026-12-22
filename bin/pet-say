@@ -28,6 +28,11 @@ case "$(uname -s)" in
     folder=$PWD
     if [ ! -d "$dir" ] || [ -L "$dir" ] || [ ! -O "$dir" ]; then dir=; fi ;;
 esac
+# The app touches this file all the time. An old one was left behind by a crash or a shutdown.
+if [ -n "$dir" ]; then
+  alive=$(date -r "$dir/alive" +%s 2>/dev/null) || alive=0
+  [ $(($(date +%s) - alive)) -le 300 ] || dir=
+fi
 if [ -z "$dir" ]; then
   echo "$me: the pet's app is not running, nothing shown"
   exit 0

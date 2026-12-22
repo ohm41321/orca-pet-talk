@@ -62,6 +62,7 @@ async function prepare(t, id) {
   }
   const box = mailbox(id);
   fs.mkdirSync(box, { mode: 0o700 });
+  fs.writeFileSync(path.join(box, 'alive'), '1\n');
   t.after(() => fs.rmSync(box, { recursive: true, force: true }));
   const { CLAUDE_CODE_SESSION_ID: _, CODEX_THREAD_ID: __, ORCA_AGENT_SESSION_ID: ___, ...env } = process.env;
   return { box, cwd: at('ที่ทำงาน'), env };
@@ -69,7 +70,7 @@ async function prepare(t, id) {
 
 /** The parts of the only file in the mailbox, which is then empty again. @param {string} box */
 function received(box) {
-  const files = fs.readdirSync(box);
+  const files = fs.readdirSync(box).filter((name) => name !== 'alive');
   assert.equal(files.length, 1, files.join(' '));
   assert.match(files[0], /^\d{10}-\d+\.say$/);
   const contents = fs.readFileSync(path.join(box, files[0]), 'utf8');
@@ -122,12 +123,21 @@ for (const [shell, { skip, say: sayWith }] of Object.entries(shells)) {
       assert.equal(status, 64, args.join(' '));
       assert.match(stderr, new RegExp(`^usage: ${id}-say \\[--mood`));
     }
-    assert.deepEqual(fs.readdirSync(box), []);
+    assert.deepEqual(fs.readdirSync(box), ['alive']);
 
+    const isClosed = () => {
+      const { status, stdout } = say(['x'], { cwd, env });
+      assert.deepEqual([status, stdout.trim()], [0, `${id}-say: the pet's app is not running, nothing shown`]);
+    };
+    // A shutdown or a crash leaves the mailbox behind.
+    const sixMinutesAgo = Date.now() / 1000 - 360;
+    fs.utimesSync(path.join(box, 'alive'), sixMinutesAgo, sixMinutesAgo);
+    isClosed();
+    assert.deepEqual(fs.readdirSync(box), ['alive']);
+    fs.rmSync(path.join(box, 'alive'));
+    isClosed();
     fs.rmSync(box, { recursive: true });
-    const closed = say(['x'], { cwd, env });
-    assert.equal(closed.status, 0);
-    assert.equal(closed.stdout.trim(), `${id}-say: the pet's app is not running, nothing shown`);
+    isClosed();
     if (!isWindows) return;
     fs.rmSync(programOf(appOf({ id, name: id })));
     assert.deepEqual(say(['x'], { cwd, env }).status, 0);

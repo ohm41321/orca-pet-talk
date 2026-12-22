@@ -33,10 +33,16 @@ export function withoutLine(text, line) {
 /** @param {string} id */
 const markers = (id) => ({ start: `<!-- ${id}-pet:start -->`, end: `<!-- ${id}-pet:end -->` });
 
-/** The ids of the pets that have a marked block, whole or damaged. @param {string} text @returns {string[]} */
+/** Did this project write these rules? The markers alone could be the owner's or another program's. @param {string} text @param {string} id */
+export const areOurRules = (text, id) => /^# .+, the pet in Orca\r?$/m.test(text) && text.includes(`${id}-say`);
+
+/** The ids of our pets that have a marked block, whole or damaged. @param {string} text @returns {string[]} */
 export function blocksIn(text) {
   const found = text.matchAll(/<!-- ([a-z][a-z0-9-]*)-pet:start -->[ \t]*$|^[ \t]*<!-- ([a-z][a-z0-9-]*)-pet:end -->/gm);
-  return [...new Set([...found].map(([, start, end]) => start ?? end))];
+  return [...new Set([...found].map(([, start, end]) => start ?? end))].filter((id) => {
+    const block = blockAt(text, id);
+    return areOurRules(block === 'damaged' || !block ? text : text.slice(block.from, block.to), id);
+  });
 }
 
 /**
@@ -47,6 +53,8 @@ export function withBlock(text, id, content) {
   const { start, end } = markers(id);
   if (content.includes(start) || content.includes(end)) throw new SetupError(`persona.md must not contain ${start} or ${end}`);
   const old = blockAt(text, id);
+  if (old === 'damaged') throw damaged(id);
+  if (old && !areOurRules(text.slice(old.from, old.to), id)) throw new SetupError(`the lines between ${start} and ${end} were not made by this installer`);
   const before = old ? text.slice(0, old.from) : ended(text);
   const after = old ? text.slice(old.to) : '';
   const block = `${start}\n${content.replace(/\r\n/g, '\n').trimEnd()}\n${end}\n`;
@@ -56,13 +64,15 @@ export function withBlock(text, id, content) {
 /** @param {string} text @param {string} id */
 export function withoutBlock(text, id) {
   const old = blockAt(text, id);
-  return old ? text.slice(0, old.from) + text.slice(old.to) : text;
+  if (!old || !areOurRules(old === 'damaged' ? text : text.slice(old.from, old.to), id)) return text;
+  if (old === 'damaged') throw damaged(id);
+  return text.slice(0, old.from) + text.slice(old.to);
 }
 
 /**
  * Only a start marker line and one end marker line after it are surely ours. Anything else, such as a marker glued to the
  * owner's own words, would mean guessing which lines to delete.
- * @param {string} text @param {string} id @returns {{ from: number, to: number }|null}
+ * @param {string} text @param {string} id @returns {{ from: number, to: number }|'damaged'|null}
  */
 function blockAt(text, id) {
   const { start, end } = markers(id);
@@ -81,7 +91,13 @@ function blockAt(text, id) {
   if (starts.length === 1 && ends.length === 1 && first.whole && last.whole && first.from < last.from) {
     return { from: first.from, to: last.to };
   }
-  throw new SetupError(`the lines ${start} and ${end} must be there once each, in this order, with nothing else on them. `
+  return 'damaged';
+}
+
+/** @param {string} id */
+function damaged(id) {
+  const { start, end } = markers(id);
+  return new SetupError(`the lines ${start} and ${end} must be there once each, in this order, with nothing else on them. `
     + 'Nothing was changed. Take the block out by hand and run this again');
 }
 
@@ -164,6 +180,11 @@ export async function rename(from, to) {
       await sleep(200);
     }
   }
+}
+
+/** For the same reason Windows gets some time to let go. @param {string} file or a folder with all that is in it */
+export function remove(file) {
+  fs.rmSync(file, { recursive: true, force: true, maxRetries: process.platform === 'win32' ? 10 : 0, retryDelay: 200 });
 }
 
 /** @param {unknown} error @returns {string} */

@@ -25,6 +25,8 @@ if (!words.length) {
   const parts = [process.cwd(), CLAUDE_CODE_SESSION_ID || CODEX_THREAD_ID || '', ORCA_AGENT_SESSION_ID || '', mood.replace(/[^a-z]/g, ''), keep, words.join(' ')];
   const draft = path.join(folder, `draft.${process.pid}`);
   try {
+    // The app touches this file all the time. An old one was left behind by a crash or a shutdown.
+    if (Date.now() - fs.statSync(path.join(folder, 'alive')).mtimeMs > 5 * 60_000) throw new Error('nobody reads this');
     fs.writeFileSync(draft, `${parts.join('\n')}\n`, { mode: 0o600 });
     fs.renameSync(draft, path.join(folder, `${Math.floor(Date.now() / 1000)}-${process.pid}.say`));
   } catch {

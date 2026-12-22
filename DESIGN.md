@@ -62,8 +62,11 @@ claudeFolder(head, home) -> string|null;  claudeNews(line, folder, now) -> Happe
 /** @typedef {{ id: string, cwd: string, isSubagent: boolean }} CodexSession */
 codexSession(firstLine) -> CodexSession|null;  codexNews(line, session, now) -> Happening|null;  questionAtEnd(reply) -> string|null
 
-// core/pet-position.js      bytes of Chromium's Local Storage files
-latestInLog(buffer) -> { x, y }|null;  latestInTable(buffer) -> { x, y }|null
+// core/leveldb.js           one key in the files of Chromium's Local Storage; throws for a table it cannot read
+latestInLog(buffer, keyEnd) -> { sequence, value: Buffer|null }|null;  latestInTable(buffer, keyEnd) -> the same
+
+// core/pet-position.js      what Orca stores there
+POSITION_KEY;  positionIn(value) -> { x, y }|null
 
 // core/placement.js
 /** @typedef {{ x: number, y: number, size: number, visible: boolean, zoom: number }} PetState */
@@ -97,7 +100,7 @@ new OrcaChat({ running: () => { pid, exe }|null })
 new Listener({ petId, heard(speech), happened(happening) }).start() / .stop()
 
 // system/microphone.js
-isMicrophoneOn() -> Promise<boolean>
+isMicrophoneOn() -> Promise<boolean>   // rejects when it cannot be told
 
 // app/pet-talk.js
 new PetTalk({ persona, voiceFolder: string|null }).start() / .stop()
@@ -108,7 +111,11 @@ new PetTalk({ persona, voiceFolder: string|null }).start() / .stop()
 `<id>-say` writes `<epoch>-<pid>.say` into a folder only the owner can write to: `/tmp/<id>-pet-<uid>` (mode 0700) on macOS and
 Linux, `%TEMP%\<id>-pet` on Windows. Six parts, one per line: the shell's folder, the Claude or Codex session id, the Orca
 chat id, the mood, `keep` or nothing, then the text to the end of the file. It is written under another name and renamed, so
-the app never reads half a file. No folder means the app is closed: the command says so and exits 0.
+the app never reads half a file.
+
+The app touches `alive` in the same folder every 30 seconds, with its process number inside. No folder, or an `alive` older than
+five minutes, means the app is closed: the command says so and exits 0. The installer uses the number to end an app whose folder
+was deleted while it ran.
 
 ## Installed files
 

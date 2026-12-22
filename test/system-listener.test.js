@@ -64,6 +64,33 @@ const summary = (happening) => (happening.type === 'stopped'
   ? [happening.stop.kind, happening.stop.session, happening.stop.cwd, happening.stop.question]
   : [happening.type, happening.session]);
 
+test('lines are heard when the system has no watch left, only later', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  t.mock.method(fs, 'watch', () => {
+    throw Object.assign(new Error('no watches left'), { code: 'ENOSPC' });
+  });
+  const { listener, box, speeches } = listen(t);
+  listener.start();
+  say(box, '1-1', 'one');
+  await until(() => speeches.length === 1, 'the line');
+  assert.deepEqual(fs.readdirSync(box), ['alive']);
+});
+
+test('the mailbox shows that somebody reads it, and who', async (t) => {
+  const { listener, box } = listen(t);
+  fs.mkdirSync(box, { mode: 0o700 });
+  const alive = path.join(box, 'alive');
+  fs.writeFileSync(alive, 'left behind');
+  fs.utimesSync(alive, 1, 1);
+  listener.start();
+  assert.equal(fs.readFileSync(alive, 'utf8'), `${process.pid}\n`);
+  assert.ok(Date.now() - fs.statSync(alive).mtimeMs < 60_000);
+  fs.rmSync(box, { recursive: true });
+  await until(() => fs.existsSync(alive), 'a new mailbox');
+  listener.stop();
+  assert.ok(!fs.existsSync(box));
+});
+
 test('lines are heard in the order of their names and then deleted', async (t) => {
   const { listener, box, speeches } = listen(t);
   fs.mkdirSync(box, { mode: 0o700 });
@@ -76,10 +103,10 @@ test('lines are heard in the order of their names and then deleted', async (t) =
   listener.start();
   assert.deepEqual(speeches.map(({ text }) => text), ['one', 'two']);
   assert.deepEqual([speeches[0].mood, speeches[0].cwd, speeches[0].source], ['happy', '/c/shop', 'agent']);
-  assert.deepEqual(fs.readdirSync(box), ['3-1.part']);
+  assert.deepEqual(fs.readdirSync(box).sort(), ['3-1.part', 'alive']);
   say(box, '4-1', 'three\nlines\nlong');
   await until(() => speeches.length === 3, 'a new line');
-  assert.deepEqual(fs.readdirSync(box), ['3-1.part']);
+  assert.deepEqual(fs.readdirSync(box).sort(), ['3-1.part', 'alive']);
   listener.stop();
   assert.ok(!fs.existsSync(box), 'the say command must notice that nobody listens');
 });

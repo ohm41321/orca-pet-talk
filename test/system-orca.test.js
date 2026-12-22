@@ -8,6 +8,7 @@ import { LABELS } from '../core/labels.js';
 import { OrcaChat, commandOf } from '../system/orca-chat.js';
 import { OrcaPet } from '../system/orca-pet.js';
 import { orcaData } from '../system/paths.js';
+import { logOf, tableOf } from './leveldb-files.js';
 
 /** @import { TestContext } from 'node:test' */
 /** @import { Rect } from '../core/placement.js' */
@@ -60,9 +61,15 @@ function settingsOf(t, profile = 'local-default') {
   return { db, save: (/** @type {string} */ domain, /** @type {object} */ payload) => statement.run(domain, JSON.stringify(payload)) };
 }
 
+let sequence = 0;
 /** @param {string} file @param {number} x @param {number} y */
 function savePosition(file, x, y) {
-  fs.appendFileSync(path.join(levels, file), `\0\u0001pet-overlay-position\u0017\u0001{"x":${x},"y":${y}}\u0001`);
+  const place = path.join(levels, file);
+  const entry = {
+    sequence: (sequence += 1), key: Buffer.from('_file://\0\u0001pet-overlay-position'), value: Buffer.from(`\u0001{"x":${x},"y":${y}}`),
+  };
+  if (file.endsWith('.ldb')) fs.writeFileSync(place, tableOf([entry]));
+  else fs.appendFileSync(place, logOf([entry], fs.statSync(place, { throwIfNoEntry: false })?.size));
 }
 
 test('without any of its files Orca has the pet at its own size in the corner', () => {
@@ -118,6 +125,19 @@ test('the newest log is ahead of older ones and of the tables', () => {
   fs.writeFileSync(path.join(levels, '000007.log'), 'nothing about the pet');
   pet.onScreen();
   assert.deepEqual(saved, [1, 2, 3, 3].map((at) => ({ x: at, y: at })));
+});
+
+test('of several tables the newest change counts, and one that cannot be read leaves the last position', () => {
+  savePosition('000009.ldb', 1, 41);
+  savePosition('000005.ldb', 2, 42);
+  const { pet, saved } = petIn({ last: { x: 5, y: 46 } });
+  pet.onScreen();
+  assert.deepEqual(saved, [{ x: 2, y: 42 }]);
+  fs.writeFileSync(path.join(levels, '000010.ldb'), 'half a table');
+  assert.equal(pet.onScreen()?.pet.x, 102);
+  assert.equal(petIn({ last: { x: 5, y: 46 } }).pet.onScreen()?.pet.x, 105, 'an older table would be wrong');
+  savePosition('000011.log', 3, 43);
+  assert.equal(pet.onScreen()?.pet.x, 103, 'a log is newer than any table');
 });
 
 test('files that cannot be read leave the last values', (t) => {

@@ -2,7 +2,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { blocksIn, withBlock, withLine, withoutBlock, withoutLine } from './files.js';
+import { areOurRules, blocksIn, withBlock, withLine, withoutBlock, withoutLine } from './files.js';
 import { bytesOf, claude, codex, namesIn } from './places.js';
 
 /** @param {string} id */
@@ -22,8 +22,7 @@ export function fillRules(template, values) {
 
 /** `file` is a file this project wrote, not one of the owner's with a similar name. @param {string} file @param {string} id */
 export function isOurRules(file, id) {
-  const text = bytesOf(file);
-  return text !== null && /^# .+, the pet in Orca\r?\n/.test(text) && text.includes(`${id}-say`);
+  return areOurRules(bytesOf(file) ?? '', id);
 }
 
 /** Ids of the pets the agents know about. @returns {string[]} */
