@@ -14,8 +14,11 @@ export { fill } from './text.js';
  * - `reminders` are for a question nobody answered, one after the other.
  * - `listening` is said when the owner wants to talk, `speechless` when the pet cannot think for itself.
  * - `answered` follows an answer typed in the bubble, so that the agent knows which line it answers.
+ * - `poked` and `dragged` are said when the owner clicks the pet or puts it somewhere else, one of them at random. With an
+ *   empty list it keeps quiet.
  * @typedef {{ finished: string, question: string, plan: string, trouble: string, somewhere: string, reminders: string[],
- *    test: string, listening: string, speechless: string, sent: string, blocked: string, refused: string, unsure: string, answered: string }} Lines
+ *    test: string, listening: string, speechless: string, sent: string, blocked: string, refused: string, unsure: string, answered: string,
+ *    poked: string[], dragged: string[] }} Lines
  */
 
 /**
@@ -87,6 +90,8 @@ export function readPersona(json) {
       refused: line('refused', ['reason'], 'reason'),
       unsure: line('unsure'),
       answered: line('answered', ['line'], 'line'),
+      poked: spokenList(lines.poked, 'lines.poked'),
+      dragged: spokenList(lines.dragged, 'lines.dragged'),
     },
     chatsPerDay,
   };
@@ -104,9 +109,9 @@ export function readPersona(json) {
 
 /** @param {string} name @param {keyof typeof LINES} language @returns {Lines} */
 function linesFor(name, language) {
-  const { reminders, ...others } = LINES[language];
+  const { reminders, poked, dragged, ...others } = LINES[language];
   const named = Object.entries(others).map(([key, text]) => [key, fill(text, { name })]);
-  return { ...Object.fromEntries(named), reminders };
+  return { ...Object.fromEntries(named), reminders, poked, dragged };
 }
 
 /** @param {Record<string, unknown>} given @param {string[]} known @param {string} field */

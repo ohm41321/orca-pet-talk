@@ -8,6 +8,8 @@ import { openFloatingPage } from './page.js';
 /** @import { MenuEntry } from './pet-talk.js' */
 
 const SIDE = 30;
+/** Long enough for the next look at the mouse. */
+const JUST_CLOSED_MS = 500;
 
 export class GearWindow {
   #label;
@@ -16,6 +18,7 @@ export class GearWindow {
   /** Made when the pointer first comes to the pet. @type {BrowserWindow|null} */
   #window = null;
   #isMenuOpen = false;
+  #menuClosedAt = -Infinity;
 
   /** @param {{ label: string, language: string, menu: () => MenuEntry[] }} options */
   constructor({ label, language, menu }) {
@@ -26,6 +29,15 @@ export class GearWindow {
 
   get isVisible() {
     return this.#window?.isVisible() ?? false;
+  }
+
+  /** Whether a click at `point` is for the gear or its menu, which may lie over the pet. The click that closed the menu counts too.
+   * @param {{ x: number, y: number }} point */
+  takes(point) {
+    if (this.#isMenuOpen || performance.now() - this.#menuClosedAt < JUST_CLOSED_MS) return true;
+    if (!this.#window?.isVisible()) return false;
+    const { x, y, width, height } = this.#window.getBounds();
+    return point.x >= x && point.x < x + width && point.y >= y && point.y < y + height;
   }
 
   /** The lower left corner of the sprite's box, empty for most pets. @param {Rect} pet */
@@ -55,7 +67,11 @@ export class GearWindow {
     window.webContents.on('did-finish-load', () => window.webContents.send('state', { label: this.#label, language: this.#language }));
     window.webContents.ipc.on('open', () => {
       this.#isMenuOpen = true;
-      Menu.buildFromTemplate(this.#menu()).popup({ window, x: 0, y: SIDE + 4, callback: () => (this.#isMenuOpen = false) });
+      const callback = () => {
+        this.#isMenuOpen = false;
+        this.#menuClosedAt = performance.now();
+      };
+      Menu.buildFromTemplate(this.#menu()).popup({ window, x: 0, y: SIDE + 4, callback });
     });
     return window;
   }

@@ -158,6 +158,35 @@ test('the remembered position helps out when Orca\'s files say nothing', () => {
   assert.deepEqual(pet.onScreen()?.pet, { x: 105, y: 96, width: 180, height: 180 });
 });
 
+test('a pet that was dragged is there at once, and Orca\'s files have the last word', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
+  settingsOf(t).save('ui', { petSize: 200, uiZoomLevel: 1 });
+  savePosition('000001.log', 100, 100);
+  const { pet, saved } = petIn();
+  const at = () => {
+    const rect = pet.onScreen()?.pet;
+    return rect && [Math.round(rect.x), Math.round(rect.y)];
+  };
+  assert.deepEqual(at(), [220, 170]);
+  const before = pet.onScreen();
+  assert.ok(before);
+
+  pet.moved(before, { x: 60, y: -24 });
+  assert.deepEqual(at(), [280, 146]);
+  savePosition('000001.log', 100, 100);
+  assert.deepEqual(at(), [280, 146], 'something else was written');
+  assert.deepEqual(saved.at(-1), { x: 100, y: 100 }, 'only what Orca says is remembered');
+  savePosition('000001.log', 151, 81);
+  assert.deepEqual(at(), [281, 147]);
+
+  const then = pet.onScreen();
+  assert.ok(then);
+  pet.moved(then, { x: 5000, y: 0 });
+  assert.deepEqual(at(), [860, 147], 'it does not leave the window');
+  t.mock.timers.tick(15_001);
+  assert.deepEqual(at(), [281, 147], 'Orca did not move it after all');
+});
+
 test('a window in front hides the pet once it reaches into the box', () => {
   savePosition('000003.log', 0, 40); // the pet's box is 100,90 to 280,270
   const { pet, state } = petIn();

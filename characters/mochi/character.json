@@ -21,7 +21,9 @@
     "blocked": "That chat has an open box. Answer it there first, please.",
     "refused": "I could not send it: {reason}",
     "unsure": "I am not sure it arrived. Look in the chat before you send it again.",
-    "answered": "(Typed in Mochi's bubble that said “{line}”)"
+    "answered": "(Typed in Mochi's bubble that said “{line}”)",
+    "poked": ["Hey, that tickles!", "Yes? I was only resting my eyes.", "Boop yourself!"],
+    "dragged": ["Whee! Again!", "Ooh, a new view.", "Careful, I get dizzy!"]
   },
   "voice": {
     "finished": ["All done! Come and have a look."],

@@ -2,8 +2,10 @@
 
 import { openerPrompt, readThought, replyPrompt, TOPICS, WORK_TOPIC } from '../core/mind.js';
 import { fill, labelsOf } from '../core/persona.js';
+import { spriteRect } from '../core/placement.js';
 import { createSpeech, isSettled, messageFor, secondsOf, SpeechQueue, tidy } from '../core/speech.js';
 import { needsAnswer, OpenQuestions, speechFor } from '../core/stop.js';
+import { Touches } from '../core/touch.js';
 import { Workday } from '../core/workday.js';
 
 /** @import { ChatTimes } from '../core/chat-times.js' */
@@ -13,6 +15,7 @@ import { Workday } from '../core/workday.js';
 /** @import { Rect } from '../core/placement.js' */
 /** @import { Mood, Speech } from '../core/speech.js' */
 /** @import { Happening, Stop } from '../core/stop.js' */
+/** @import { Button } from '../core/touch.js' */
 
 /** Where the pet is. `exact` is false where nobody may look at other windows, and the place is a guess.
  * @typedef {{ window: Rect, pet: Rect, exact: boolean }} Place */
@@ -28,24 +31,28 @@ import { Workday } from '../core/workday.js';
 
 /**
  * What the pet works with. `parts.js` makes the real ones, tests bring their own.
+ * - `pet.moved`: the owner dragged it. Orca's files say so only later.
  * - `bubble.bounds`: null until it is drawn and on the screen.
  * - `bubble.isBusy`: the keyboard is in the field, or there is something written in it.
+ * - `gear.takes`: a click there is not for the pet.
+ * - `owner.button`: null where nobody can tell.
  * - `owner.isHere`: someone can see and hear the pet. `isActive`: they are at the desk right now.
  * - `mind.ask`: the pet thinks for itself. Null when it has nothing to think with.
  * @typedef {{
- *   pet: { onScreen(): Place|null },
+ *   pet: { onScreen(): Place|null, moved(place: Place, by: { x: number, y: number }): void },
  *   chat: { idOfSession(session: string): string|null, send(text: string, chat: string, labels: Labels): Promise<Outcome> },
  *   mind: { ask(prompt: string): Promise<{ kind: 'said', text: string } | { kind: 'failed', why: string } | null> },
  *   listener: { start(): void, stop(): void },
  *   bubble: { readonly bounds: Rect|null, readonly isBusy: boolean, say(speech: Speech, canAnswer: boolean): void,
  *     answer(answer: Answer, why?: string): void, place(place: Place): void, show(): void, hide(): void, destroy(): void },
- *   gear: { readonly isVisible: boolean, show(pet: Rect): void, hide(): void, destroy(): void },
+ *   gear: { readonly isVisible: boolean, takes(point: { x: number, y: number }): boolean, show(pet: Rect): void, hide(): void, destroy(): void },
  *   tray: { refresh(): void, destroy(): void },
  *   voice: { readonly hasLines: boolean, isFree(): Promise<boolean>, say(line: VoiceLine, level?: number): void, stop(): void },
  *   chatTimes: ChatTimes,
  *   settings: { quiet: boolean, aloud: boolean, chatsPerDay: number|null },
  *   loginItem: { readonly isAvailable: boolean, isOn: boolean },
- *   owner: { isHere(): boolean, isActive(): boolean, isInCall(): Promise<boolean>, pointer(): { x: number, y: number } },
+ *   owner: { isHere(): boolean, isActive(): boolean, isInCall(): Promise<boolean>, pointer(): { x: number, y: number },
+ *     button(): Button|null },
  *   clock: { now(): number, every(ms: number, run: () => void): () => void },
  *   random(): number,
  *   quit(): void,
@@ -69,6 +76,9 @@ const LONG_TURN_MS = 60_000;
 const CHAT_LOOK_MS = 10_000;
 const OPENS_FIELD_MS = 5_000;
 const CHAT_CHOICES = [0, 1, 3, 5];
+/** What the pet says to a touch is over soon, and a hand that goes on does not get an answer every time. */
+const TOUCH_LINE_MS = 5_000;
+const TOUCH_REST_MS = 3_000;
 /** Openers and topics that are not to come again soon. */
 const NOT_AGAIN = 5;
 
@@ -98,6 +108,10 @@ export class PetTalk {
   /** Where the pet was when the pointer last came near. @type {{ rect: Rect|null, at: number }} */
   #petSeen = { rect: null, at: -Infinity };
   #microphoneAskedAt = -Infinity;
+  /** @type {Touches<Place>} */
+  #touches = new Touches();
+  /** The last answer to a touch. @type {{ speech: Speech|null, at: number }} */
+  #touched = { speech: null, at: -Infinity };
   /** @type {() => void} */
   #stopTicking = () => {};
 
@@ -192,6 +206,7 @@ export class PetTalk {
     const { x, y } = owner.pointer();
     const hasMoved = x !== this.#pointer.x || y !== this.#pointer.y;
     if (hasMoved) this.#pointer = { x, y, movedAt: clock.now() };
+    this.#feel();
     this.#remind();
     this.#speak();
     this.#startChat();
@@ -412,6 +427,41 @@ export class PetTalk {
   /** @param {string} why */
   #speechless(why) {
     return fill(this.#persona.lines.speechless, { reason: tidy(why, 120) });
+  }
+
+  // A touch
+
+  #feel() {
+    const { pet, owner, clock } = this.#parts;
+    const button = owner.button();
+    if (!button) return;
+    const touch = this.#touches.look({ now: clock.now(), pointer: this.#pointer, button, grab: (point) => this.#petAt(point) });
+    if (!touch) return;
+    if (touch.kind === 'dragged') pet.moved(touch.place, touch.by);
+    this.#answerTouch(touch.kind);
+  }
+
+  /** @param {{ x: number, y: number }} point */
+  #petAt(point) {
+    const { pet, gear } = this.#parts;
+    const place = pet.onScreen();
+    return place?.exact && contains(spriteRect(place.pet), point) && !gear.takes(point) ? place : null;
+  }
+
+  /** A joke, so it never takes the place of a line that says something. @param {'poked'|'dragged'} kind */
+  #answerTouch(kind) {
+    const { settings, clock, random } = this.#parts;
+    const { speech: last, at } = this.#touched;
+    const isFree = this.#speaking ? this.#speaking.speech === last : this.#queue.isEmpty;
+    if (settings.quiet || !isFree || clock.now() - at < TOUCH_REST_MS) return;
+    const all = this.#persona.lines[kind];
+    const others = all.filter((line) => line !== last?.text);
+    const lines = others.length ? others : all;
+    if (!lines.length) return;
+    const text = lines[Math.floor(random() * lines.length)];
+    const speech = this.#ownLine({ text, mood: kind === 'poked' ? 'sulky' : 'shocked' }, 'agent');
+    this.#touched = { speech, at: clock.now() };
+    this.#say(speech, null, TOUCH_LINE_MS);
   }
 
   // The gear
