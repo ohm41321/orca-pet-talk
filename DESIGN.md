@@ -87,6 +87,11 @@ POSITION_KEY;  positionIn(value) -> { x, y }|null
 /** @typedef {{ x: number, y: number, size: number, visible: boolean, zoom: number }} PetState */
 petRect(window: Rect, pet: PetState) -> Rect
 layout(window: Rect, pet: Rect, bubble: { width, height }) -> { x, y, tailX, tailUp }
+spriteRect(pet: Rect) -> Rect               // the part of the box that takes clicks
+
+// core/touch.js             the owner clicks the pet or drags it
+/** @typedef {{ presses: number, moves: number, isDown: boolean }} Button */
+class Touches { look({ now, pointer, button, grab }) -> { kind: 'poked', place } | { kind: 'dragged', place, by: { x, y } } | null }
 
 // system/paths.js           all from os.homedir(), APPDATA, XDG_CONFIG_HOME, TEMP at call time, so tests can move them
 orcaData(); mailbox(id); claudeProjects(); codexSessions()
@@ -105,6 +110,7 @@ createOrcaWindows({ toDip = (rect) => rect }) -> {
 new OrcaPet({ windows, workArea: () => Rect, remembered: { get() -> {x,y}|null, set({x,y}) } })
   .onScreen() -> { window: Rect, pet: Rect, exact: boolean }|null   // null: off, hidden or covered.
       // Without canSee, Orca is taken to fill the work area: exact is false.
+  .moved({ window, pet }, by: { x, y })     // the owner dragged it; Orca's files say so some seconds later
 
 // system/orca-chat.js
 new OrcaChat({ running: () => { pid, exe }|null })
@@ -120,6 +126,9 @@ new Listener({ petId, heard(speech), happened(happening) }).start() / .stop()
 
 // system/microphone.js
 isMicrophoneOn() -> Promise<boolean>   // rejects when it cannot be told
+
+// system/mouse.js
+leftButton() -> Button|null                 // null: not macOS, or it cannot be told
 
 // app/pet-talk.js
 new PetTalk({ persona, manner: string, voiceFolder: string|null }).start() / .stop()

@@ -80,12 +80,19 @@ test('a name and a language are enough: every line that is left out has one to s
     assert.deepEqual(Object.keys(all.lines), Object.keys(mochi.lines), language);
     assert.equal(all.lines.finished, lines.finished);
     assert.equal(all.lines.reminders.length, 4);
+    assert.ok(all.lines.poked.length > 1 && all.lines.dragged.length > 1, 'more than one, so that they can take turns');
     assert.ok(all.lines.test.includes('Poko') && all.lines.answered.includes('Poko'), 'the name is filled in');
     assert.doesNotMatch(JSON.stringify(all), /\{name\}/);
 
     const some = readPersona(JSON.stringify({ id: 'poko', name: 'Poko', language, lines: { sent: 'Off it goes!' } }));
     assert.deepEqual(some.lines, { ...all.lines, sent: 'Off it goes!' });
   }
+});
+
+test('a character may keep quiet when it is touched', () => {
+  assert.equal(problem((character) => (character.lines.poked = 'Hey!')), 'lines.poked: must be a list, [ … ]');
+  assert.equal(problem((character) => (character.lines.dragged = ['Whee, {project}!']))?.split(' ')[0], 'lines.dragged[0]:');
+  assert.equal(problem((character) => Object.assign(character.lines, { poked: [], dragged: [] })), null);
 });
 
 test('how often the pet starts a chat is a small whole number', () => {

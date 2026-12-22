@@ -33,6 +33,10 @@ async function desk({ hasVoice = true, chatsPerDay = 0 } = {}) {
   const world = {
     place: /** @type {Place|null} */ (PLACE),
     pointer: AWAY,
+    button: /** @type {import('../core/touch.js').Button|null} */ ({ presses: 0, moves: 0, isDown: false }),
+    /** Where the pet was dragged. @type {{ x: number, y: number }[]} */
+    moves: [],
+    isGearHit: false,
     isHere: true,
     isActive: true,
     isInCall: false,
@@ -67,7 +71,7 @@ async function desk({ hasVoice = true, chatsPerDay = 0 } = {}) {
   const gear = { isVisible: false };
   /** @type {Parts} */
   const parts = {
-    pet: { onScreen: () => (world.looks++, world.place) },
+    pet: { onScreen: () => (world.looks++, world.place), moved: (_place, by) => world.moves.push(by) },
     chat: {
       idOfSession: (session) => (session ? `chat-of-${session}` : null),
       send: (text, chat) => new Promise((arrive) => {
@@ -103,6 +107,7 @@ async function desk({ hasVoice = true, chatsPerDay = 0 } = {}) {
       get isVisible() {
         return gear.isVisible;
       },
+      takes: () => world.isGearHit,
       show: () => (gear.isVisible = true),
       hide: () => (gear.isVisible = false),
       destroy: () => world.log.push('gear gone'),
@@ -116,7 +121,7 @@ async function desk({ hasVoice = true, chatsPerDay = 0 } = {}) {
     },
     settings,
     loginItem,
-    owner: { isHere: () => world.isHere, isActive: () => world.isActive, isInCall: async () => world.isInCall, pointer: () => world.pointer },
+    owner: { isHere: () => world.isHere, isActive: () => world.isActive, isInCall: async () => world.isInCall, pointer: () => world.pointer, button: () => world.button },
     clock: { now: () => now, every: (_ms, run) => ((tick = run), () => world.log.push('clock off')) },
     chatTimes: new ChatTimes({ saved: settings, random: () => 0 }),
     random: () => 0,
@@ -147,12 +152,19 @@ async function desk({ hasVoice = true, chatsPerDay = 0 } = {}) {
     assert.ok(entry?.click, `${label} is in the menu`);
     entry.click();
   };
+  /** Between two looks. */
+  const click = async (at = ON_PET) => {
+    world.pointer = at;
+    await wait(0.25);
+    if (world.button) world.button = { ...world.button, presses: world.button.presses + 1 };
+    await wait(0.25);
+  };
   /** What the pet thinks of, once it was asked. @param {string} text */
   const thinks = async (text) => {
     world.think({ kind: 'said', text });
     await wait(0.5);
   };
-  return { pet, parts, thinks, world, settings, loginItem, gear, agentSays, stops, asks, ownerWrites, wait, choose };
+  return { pet, parts, thinks, world, settings, loginItem, gear, agentSays, stops, asks, ownerWrites, wait, choose, click };
 }
 
 const question = lines.question.replace('{question}', 'Blue or red?');
@@ -848,6 +860,92 @@ test('sent to rest while it thinks, the pet stays silent', async () => {
   choose(labels.rest);
   await thinks('happy: Hello!');
   await wait(MINUTE);
+  assert.equal(world.shown, null);
+});
+
+// A touch
+
+test('a click on the pet gets an answer, and never the same one twice in a row', async () => {
+  const { world, wait, click } = await desk();
+  await click();
+  assert.equal(world.shown, lines.poked[0]);
+  assert.equal(world.canAnswer, false);
+  await click();
+  assert.equal(world.shown, lines.poked[0], 'a hand that goes on is not answered every time');
+  await wait(3);
+  await click();
+  assert.equal(world.shown, lines.poked[1], 'the new answer takes the place of the old one');
+  await wait(6);
+  assert.equal(world.shown, null);
+  assert.deepEqual([world.sent, world.thoughts, world.aloud], [[], [], []], 'it costs nothing and makes no sound');
+});
+
+test('a pet that was dragged is where it was put, and says so when it is let go', async () => {
+  const { world, wait } = await desk();
+  world.pointer = ON_PET;
+  await wait(0.25);
+  world.button = { presses: 1, moves: 0, isDown: true };
+  await wait(0.25);
+  world.pointer = { x: ON_PET.x - 300, y: ON_PET.y - 40 };
+  await wait(1);
+  assert.equal(world.shown, null);
+  world.button = { presses: 1, moves: 0, isDown: false };
+  await wait(0.25);
+  assert.equal(world.shown, lines.dragged[0]);
+  assert.deepEqual(world.moves, [{ x: -300, y: -40 }]);
+});
+
+test('a touch never takes the place of a line that says something', async () => {
+  const { world, agentSays, asks, wait, click } = await desk();
+  agentSays('Hm, the cache.');
+  await wait(0.25);
+  await click();
+  assert.equal(world.shown, 'Hm, the cache.');
+  await wait(10);
+  asks();
+  await wait(0.25);
+  await click();
+  assert.equal(world.shown, question);
+});
+
+test('what an agent says comes right after the answer to a touch', async () => {
+  const { world, agentSays, wait, click } = await desk();
+  await click();
+  agentSays('Hm, the cache.');
+  await click();
+  assert.equal(world.shown, lines.poked[0]);
+  await wait(5);
+  assert.equal(world.shown, 'Hm, the cache.');
+});
+
+test('a click that is not for the pet gets no answer', async () => {
+  const { world, choose, wait, click } = await desk();
+  await click(AWAY);
+  assert.equal(world.shown, null, 'elsewhere');
+  await click({ x: PLACE.pet.x + 2, y: ON_PET.y });
+  assert.equal(world.shown, null, 'beside the sprite, where Orca does not feel it either');
+  world.isGearHit = true;
+  await click();
+  assert.equal(world.shown, null, 'the gear or its menu');
+  world.isGearHit = false;
+  world.place = null;
+  await click();
+  world.place = PLACE;
+  await wait(0.25);
+  assert.equal(world.shown, null, 'another window lies over the pet');
+  choose(labels.rest);
+  await click();
+  assert.equal(world.shown, null, 'it rests');
+  choose(labels.rest);
+  await click();
+  assert.equal(world.shown, lines.poked[0]);
+});
+
+test('where the button cannot be told, the pet feels nothing', async () => {
+  const { world, wait, click } = await desk();
+  world.button = null;
+  await click();
+  await wait(1);
   assert.equal(world.shown, null);
 });
 

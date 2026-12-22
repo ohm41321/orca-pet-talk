@@ -19,6 +19,8 @@ export const LINES = {
     refused: 'I could not send it: {reason}',
     unsure: 'I am not sure it arrived. Look in the chat before you send it again.',
     answered: '(Typed in the bubble of {name} that said “{line}”)',
+    poked: ['Yes?', 'That tickles.', 'I am awake, I am awake.'],
+    dragged: ['A new place. I like it.', 'Careful with me, please.', 'The view is better from here.'],
   },
   th: {
     finished: '{project} เสร็จแล้ว แวะมาดูหน่อย',
@@ -35,5 +37,7 @@ export const LINES = {
     refused: 'ส่งไม่ได้: {reason}',
     unsure: 'ไม่แน่ใจว่าส่งถึงไหม ดูในแชตก่อนส่งซ้ำนะ',
     answered: '(พิมพ์ตอบใน bubble ของ {name} ที่พูดว่า “{line}”)',
+    poked: ['ว่าไง', 'จั๊กจี้นะ', 'ตื่นอยู่ ตื่นอยู่'],
+    dragged: ['ที่ใหม่ก็ดีนะ', 'เบาๆ หน่อยนะ', 'ตรงนี้วิวดีกว่า'],
   },
 };

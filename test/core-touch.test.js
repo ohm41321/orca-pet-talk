@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { Touches } from '../core/touch.js';
+
+/** A pet between 100 and 200, and a hand that is looked at every quarter of a second. */
+function hand() {
+  /** @type {Touches<string>} */
+  const touches = new Touches();
+  const mouse = { now: 0, x: 150, presses: 7, moves: 40, isDown: false };
+  /** @param {Partial<typeof mouse>} change what happened since the last look */
+  const look = (change = {}) => {
+    Object.assign(mouse, { now: mouse.now + 250 }, change);
+    const { now, x, ...button } = mouse;
+    return touches.look({ now, pointer: { x, y: 0 }, button, grab: (point) => (point.x >= 100 && point.x < 200 ? 'pet' : null) });
+  };
+  return { look, mouse };
+}
+const POKED = { kind: 'poked', place: 'pet' };
+
+test('a click, however short or long', () => {
+  const { look } = hand();
+  assert.equal(look(), null, 'presses from before the first look do not count');
+  assert.equal(look(), null);
+  assert.deepEqual(look({ presses: 8 }), POKED, 'down and up between two looks');
+  assert.equal(look(), null, 'once');
+  assert.equal(look({ presses: 9, isDown: true }), null);
+  assert.equal(look(), null);
+  assert.deepEqual(look({ isDown: false, x: 152 }), POKED, 'a hand is never quite still');
+});
+
+test('a click by a hand that comes or goes', () => {
+  const { look } = hand();
+  look({ x: 900 });
+  assert.deepEqual(look({ x: 150, moves: 60, presses: 8 }), POKED, 'came and clicked');
+  assert.equal(look({ presses: 9, isDown: true }), null);
+  assert.deepEqual(look({ x: 900, moves: 80, isDown: false }), POKED, 'let go and left');
+});
+
+test('a click beside the pet', () => {
+  const { look } = hand();
+  look({ x: 300 });
+  assert.equal(look({ presses: 8, isDown: true }), null);
+  assert.equal(look({ x: 150 }), null, 'something else is dragged over the pet');
+  assert.equal(look({ isDown: false }), null);
+});
+
+test('dragging', () => {
+  const { look } = hand();
+  look();
+  assert.equal(look({ x: 160, presses: 8, isDown: true }), null);
+  assert.equal(look({ x: 400 }), null);
+  assert.deepEqual(look({ x: 450, isDown: false }), { kind: 'dragged', place: 'pet', by: { x: 300, y: 0 } }, 'from where the hand rested');
+  look({ x: 150, moves: 50 });
+  assert.deepEqual(look({ x: 190, presses: 9 }), { kind: 'dragged', place: 'pet', by: { x: 40, y: 0 } }, 'between two looks');
+});
+
+test('after a long pause nobody knows what was pressed where', () => {
+  const { look, mouse } = hand();
+  look();
+  look({ presses: 8, isDown: true });
+  assert.equal(look({ now: mouse.now + 5000, isDown: false }), null);
+  assert.equal(look({ now: mouse.now + 5000, presses: 12 }), null);
+  assert.deepEqual(look({ presses: 13 }), POKED);
+});

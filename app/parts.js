@@ -8,6 +8,7 @@ import { labelsOf } from '../core/persona.js';
 import { ClaudeCli } from '../system/claude-cli.js';
 import { Listener } from '../system/listener.js';
 import { isMicrophoneOn } from '../system/microphone.js';
+import { leftButton } from '../system/mouse.js';
 import { OrcaChat } from '../system/orca-chat.js';
 import { OrcaPet } from '../system/orca-pet.js';
 import { createOrcaWindows } from '../system/orca-window.js';
@@ -69,6 +70,7 @@ export function createParts({ persona, manner, voiceFolder, petTalk }) {
       // Only a bubble is at stake here, so not knowing is no reason to stay silent for good.
       isInCall: () => isMicrophoneOn().catch(() => false),
       pointer: () => screen.getCursorScreenPoint(),
+      button: leftButton,
     },
     clock: {
       now: Date.now,

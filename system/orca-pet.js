@@ -17,6 +17,9 @@ import { orcaData } from './paths.js';
 /** The sprite does not fill its box, so a window that only touches the edge covers nothing. */
 const INSET = 20;
 
+/** Chromium takes some seconds to write down where Orca's pet was put. If nothing came by then, it was not moved after all. */
+const WRITTEN_WITHIN_MS = 15_000;
+
 export class OrcaPet {
   #windows;
   #workArea;
@@ -27,6 +30,9 @@ export class OrcaPet {
   /** @type {Position|null} */
   #position = null;
   #positionStamp = '';
+  /** Where the owner put the pet, until Orca's files say something else than `before`.
+   * @type {{ position: Position, before: Position|null, until: number }|null} */
+  #putDown = null;
   /** What each table says. A table is never changed, only replaced by one with another name. @type {Map<string, Change|null>} */
   #tables = new Map();
 
@@ -59,15 +65,33 @@ export class OrcaPet {
     return { window, pet, exact };
   }
 
+  /** The owner dragged the pet away from `place`. @param {{ window: Rect, pet: Rect }} place @param {Position} by */
+  moved({ window, pet }, by) {
+    const { zoom } = this.#settings;
+    this.#putDown = {
+      position: { x: (pet.x - window.x + by.x) / zoom, y: (pet.y - window.y + by.y) / zoom },
+      before: this.#position,
+      until: Date.now() + WRITTEN_WITHIN_MS,
+    };
+  }
+
   /** @param {Rect} window @returns {PetState} */
   #state(window) {
     this.#readSettings();
     this.#readPosition();
     const { size, visible, zoom } = this.#settings;
     // Orca's own starting corner, for a pet that has never been moved.
-    const { x, y } = this.#position ?? this.#remembered.get()
+    const { x, y } = this.#justPutDown() ?? this.#position ?? this.#remembered.get()
       ?? { x: window.width / zoom - size - 64, y: window.height / zoom - size - 16 };
     return { x, y, size, visible, zoom };
+  }
+
+  #justPutDown() {
+    if (!this.#putDown) return null;
+    const { position, before, until } = this.#putDown;
+    const isWritten = this.#position?.x !== before?.x || this.#position?.y !== before?.y;
+    if (isWritten || Date.now() > until) this.#putDown = null;
+    return this.#putDown && position;
   }
 
   #readPosition() {

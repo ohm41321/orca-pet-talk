@@ -7,11 +7,19 @@
  * @typedef {{ x: number, y: number, size: number, visible: boolean, zoom: number }} PetState */
 
 const MARGIN = 8;
+/** Width by height of the sprite. */
+const SPRITE = 192 / 208;
 const TITLE_BAR = 40;
 /** Orca keeps the pet this many CSS pixels below the top of its window, out of the title bar. */
 const PET_TOP = 36;
 /** A 192x208 sprite is drawn against the right edge of a square box, and the head of most pets is near its middle. */
-export const HEAD_X = 1 - (192 / 208) * 0.48;
+export const HEAD_X = 1 - SPRITE * 0.48;
+
+/** The part of the box that the sprite fills. Only there does Orca take a click for the pet. @param {Rect} pet @returns {Rect} */
+export function spriteRect(pet) {
+  const width = pet.width * SPRITE;
+  return { ...pet, x: pet.x + pet.width - width, width };
+}
 
 /**
  * Orca clamps the stored position to its window, so a window made smaller still shows the whole pet.

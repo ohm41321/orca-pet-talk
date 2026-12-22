@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { HEAD_X, layout, petRect } from '../core/placement.js';
+import { HEAD_X, layout, petRect, spriteRect } from '../core/placement.js';
 
 const window = { x: 0, y: 33, width: 1470, height: 923 };
 const bubble = { width: 300, height: 90 };
@@ -43,4 +43,8 @@ test('the pet stays below the title bar, unless the window is too low for that',
   const low = { ...window, height: 270 };
   assert.equal(petRect(low, petAt(600, 0, 250)).y, 33 + 20);
   assert.equal(petRect(low, petAt(600, 0, 250, 1.5)).y, 33, 'the pet is higher than the window');
+});
+
+test('the sprite is as high as its box and stands at the right edge', () => {
+  assert.deepEqual(spriteRect({ x: 100, y: 50, width: 208, height: 208 }), { x: 116, y: 50, width: 192, height: 208 });
 });
