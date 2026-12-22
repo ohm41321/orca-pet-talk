@@ -13,11 +13,13 @@ permissions:
   contents: read
 
 jobs:
+  # Not on macOS: GitHub has few of those machines and gives up on a job that waited 15 minutes for one. Everything for macOS is
+  # in the one job below.
   units:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest, ubuntu-latest]
+        os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -69,6 +71,9 @@ jobs:
         run: |
           ditto -xk orca-setup/*.zip /Applications
           ORCA=/Applications/Orca.app/Contents/MacOS/Orca node test/live/live.js pictures
+      - name: macOS units
+        if: runner.os == 'macOS' && !cancelled()
+        run: npm run check && npm test
 
       - uses: actions/upload-artifact@v7
         if: always()
