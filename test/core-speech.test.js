@@ -201,6 +201,12 @@ test('an answer names the line', () => {
   assert.ok(messageFor(said('Use $& or {line}?'), 'ok', mochi).includes('“Use $& or {line}?”'));
 });
 
+test("the pet's own chat stays, and leaves what agents said alone", () => {
+  const own = (/** @type {string} */ text) => createSpeech({ text, cwd: '/b', source: 'own', at: now });
+  const queue = queueOf(said('Which one?', { stays: true, at: now - 1 }), own('Tea?'), own('Coffee?'));
+  assert.deepEqual(drain(queue, now + HOUR), ['Coffee?', 'Which one?'], 'one chat at a time, and an unknown session is not the same session');
+});
+
 test('expired lines do not push out a new one', () => {
   const queue = queueOf(said('1'), said('2'), said('3'));
   queue.add(done('new', '/a', now + HOUR));

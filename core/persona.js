@@ -1,5 +1,6 @@
 // Who the pet is: a character folder's `character.json`.
 
+import { MOST_CHATS } from './chat-times.js';
 import { LABELS } from './labels.js';
 import { LINES } from './lines.js';
 import { fill, graphemes } from './text.js';
@@ -11,16 +12,19 @@ export { fill } from './text.js';
  * `{question}`, `{reason}` and `{line}` are filled in.
  * - `somewhere` stands in for `{project}` when the folder has no useful name.
  * - `reminders` are for a question nobody answered, one after the other.
+ * - `listening` is said when the owner wants to talk, `speechless` when the pet cannot think for itself.
  * - `answered` follows an answer typed in the bubble, so that the agent knows which line it answers.
  * @typedef {{ finished: string, question: string, plan: string, trouble: string, somewhere: string, reminders: string[],
- *    test: string, sent: string, blocked: string, refused: string, unsure: string, answered: string }} Lines
+ *    test: string, listening: string, speechless: string, sent: string, blocked: string, refused: string, unsure: string, answered: string }} Lines
  */
 
 /**
  * - `id` is part of file and command names.
  * - `language` is that of the menu and the buttons.
+ * - `chatsPerDay` is how often the pet starts a chat by itself, as long as the owner has not chosen in the menu.
  * - `voice` is the text of the recordings, only read by make-voice.js. The reminders are recorded as they are in `lines`.
- * @typedef {{ id: string, name: string, language: 'en'|'th', lines: Lines, voice?: Record<string, string[]> }} Persona
+ * @typedef {{ id: string, name: string, language: 'en'|'th', lines: Lines, chatsPerDay: number,
+ *    voice?: Record<string, string[]> }} Persona
  */
 
 /** The kinds become file names, so nothing else is let through. */
@@ -51,11 +55,17 @@ export function readPersona(json) {
 
   const given = raw.lines === undefined ? {} : object(raw.lines, 'lines');
   // A line that is left out is not missed, so a misspelt one has to be named here.
-  onlyKnown(raw, ['id', 'name', 'language', 'lines', 'voice'], 'character.json');
+  onlyKnown(raw, ['id', 'name', 'language', 'lines', 'chatsPerDay', 'voice'], 'character.json');
   onlyKnown(given, Object.keys(LINES[language]), 'lines');
   const lines = { ...linesFor(name, language), ...given };
   /** @param {keyof Lines} key @param {string[]} [slots] @param {string} [needed] */
   const line = (key, slots, needed) => spoken(lines[key], `lines.${key}`, slots, needed);
+
+  // Off unless asked for: it uses the owner's plan.
+  const chatsPerDay = raw.chatsPerDay ?? 0;
+  if (typeof chatsPerDay !== 'number' || !Number.isInteger(chatsPerDay) || chatsPerDay < 0 || chatsPerDay > MOST_CHATS) {
+    throw new PersonaError(`chatsPerDay: a whole number from 0 to ${MOST_CHATS}`);
+  }
 
   /** @type {Persona} */
   const persona = {
@@ -70,12 +80,15 @@ export function readPersona(json) {
       somewhere: line('somewhere'),
       reminders: spokenList(lines.reminders, 'lines.reminders'),
       test: line('test'),
+      listening: line('listening'),
+      speechless: line('speechless', ['reason'], 'reason'),
       sent: line('sent'),
       blocked: line('blocked'),
       refused: line('refused', ['reason'], 'reason'),
       unsure: line('unsure'),
       answered: line('answered', ['line'], 'line'),
     },
+    chatsPerDay,
   };
   if (!persona.lines.reminders.length) throw new PersonaError('lines.reminders: at least one line');
 

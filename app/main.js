@@ -24,6 +24,8 @@ const { values: options } = parseArgs({
 });
 const folder = typeof options.character === 'string' ? options.character : join(process.resourcesPath, 'character');
 const persona = load(join(folder, 'character.json'));
+/** The character's system prompt, for when the pet thinks for itself. */
+const manner = readIfThere(join(folder, 'persona.md'));
 if (persona) run(persona);
 else app.exit(1);
 
@@ -34,6 +36,15 @@ function load(file) {
   } catch (error) {
     console.error(`${file}: ${error instanceof Error ? error.message : error}`);
     return null;
+  }
+}
+
+/** @param {string} file */
+function readIfThere(file) {
+  try {
+    return readFileSync(file, 'utf8');
+  } catch {
+    return '';
   }
 }
 
@@ -62,7 +73,7 @@ async function endRunning() {
 
 /** @param {Persona} persona */
 function start(persona) {
-  const petTalk = new PetTalk({ persona, voiceFolder: join(folder, 'voice') });
+  const petTalk = new PetTalk({ persona, manner, voiceFolder: join(folder, 'voice') });
   app.on('second-instance', (_event, _argv, _folder, data) => {
     if (/** @type {{ quit?: boolean }|null} */ (data)?.quit) app.quit();
   });

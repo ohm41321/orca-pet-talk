@@ -63,6 +63,10 @@ export class OpenQuestions {
     this.#open.push({ stop, said: 0, next: stop.at + WAITS_MS[0] });
   }
 
+  get isEmpty() {
+    return this.#open.length === 0;
+  }
+
   /** @param {string} session */
   contains(session) {
     return this.#open.some((question) => question.stop.session === session);

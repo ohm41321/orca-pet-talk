@@ -22,7 +22,10 @@ Put everything that is still open into one message, and skip what the user has t
 1. The pet's **name**, and the **language** it speaks.
 2. Its **system prompt**: who it is, how it talks, what it calls itself and the user, how often it wants to speak. They can paste
    one, or describe the pet in a few words and you write it. No wish? Offer the examples: `mochi` (English) or `khanom` (Thai).
-3. Their **OK** for what the installer changes: an app in their home folder, the command `<id>-say` in `~/.local/bin`, a rules file
+3. Whether it may **start a chat by itself** now and then: never, or up to 1, 3 or 5 times a day. Say that this asks Claude or
+   Codex in the background and counts towards their plan, with the folder names of their recent projects in it
+   ([what exactly](README.md#a-chat-now-and-then)). No wish? Never. The menu can change it at any time.
+4. Their **OK** for what the installer changes: an app in their home folder, the command `<id>-say` in `~/.local/bin`, a rules file
    `~/.claude/<id>-pet.md` with one import line in `~/.claude/CLAUDE.md`, and a marked block in `~/.codex/AGENTS.md`. Orca is not
    changed, and `node uninstall.js` takes all of it out.
 
@@ -59,6 +62,7 @@ Skip this for `mochi` and `khanom`. Make a folder `pets/<id>` with two files. Gi
   and tell the user.
 - `name`: up to 30 letters, digits, spaces and `-`, in any script.
 - `language`: `en` or `th`, for the menu. If the pet speaks another language, take `en`.
+- `chatsPerDay`: how often it starts a chat by itself, for example `3`. Only with their yes; without it the pet never does.
 - `lines`, if the user wants them: what the pet says **without** an agent, such as "done", "a question for you" and the reminders of a
   question nobody answered. The prompt has no say in these, and without `lines` they are neutral, in English or Thai. Offer to write
   them in the pet's own way, after `characters/mochi/character.json`, and always do it for another language. Every line is optional,
@@ -118,4 +122,4 @@ the file:
 - To change how it talks: edit `~/orca-pet-talk/pets/poko/persona.md`, then run `node install.js poko` in `~/orca-pet-talk`. Or ask
   an agent to.
 - To update: `git pull`, `npm install` and `node install.js poko` in that folder. To remove it: `node uninstall.js`.
-- To open it at login, take a break or quit: the gear at the pet's feet, or the cat in the menu bar or system tray.
+- To talk to it, choose how often it starts a chat, open it at login, take a break or quit: the gear at the pet's feet, or the cat in the menu bar or system tray.

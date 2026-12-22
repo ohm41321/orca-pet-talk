@@ -1,7 +1,10 @@
-// What the owner chose, and the last known place of the pet, in one small JSON file.
+// What the owner chose, and what has to outlive a restart, in one small JSON file.
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { MOST_CHATS } from '../core/chat-times.js';
+
+/** @import { ChatDay } from '../core/chat-times.js' */
 
 /** @typedef {{ x: number, y: number }} Point */
 
@@ -29,6 +32,23 @@ export class Settings {
 
   set aloud(aloud) {
     this.#change({ aloud });
+  }
+
+  /** Null until the owner chooses in the menu. */
+  get chatsPerDay() {
+    return this.#values.chatsPerDay;
+  }
+
+  set chatsPerDay(chatsPerDay) {
+    this.#change({ chatsPerDay });
+  }
+
+  get chatDay() {
+    return this.#values.chatDay;
+  }
+
+  set chatDay(chatDay) {
+    this.#change({ chatDay });
   }
 
   get petPosition() {
@@ -64,11 +84,14 @@ function read(file) {
   try {
     saved = JSON.parse(readFileSync(file, 'utf8'));
   } catch {}
-  const position = saved?.petPosition;
+  const { petPosition: position, chatsPerDay, chatDay } = saved ?? {};
   const isPoint = Number.isFinite(position?.x) && Number.isFinite(position?.y);
+  const isDay = typeof chatDay?.day === 'string' && Number.isFinite(chatDay.count) && Number.isFinite(chatDay.nextAt);
   return {
     quiet: saved?.quiet === true,
     aloud: saved?.aloud === true,
+    chatsPerDay: Number.isInteger(chatsPerDay) && chatsPerDay >= 0 && chatsPerDay <= MOST_CHATS ? /** @type {number} */ (chatsPerDay) : null,
+    chatDay: isDay ? /** @type {ChatDay} */ ({ day: chatDay.day, count: chatDay.count, nextAt: chatDay.nextAt }) : null,
     petPosition: isPoint ? /** @type {Point} */ ({ x: position.x, y: position.y }) : null,
   };
 }

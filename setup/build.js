@@ -69,7 +69,7 @@ function isNeeded(file) {
 
 /** @param {string} app */
 function check(app) {
-  const missing = ['character/character.json', ...packages.map((name) => `app/node_modules/${name}`)]
+  const missing = ['character/character.json', 'character/persona.md', ...packages.map((name) => `app/node_modules/${name}`)]
     .filter((each) => !fs.existsSync(path.join(resourcesOf(app), each)));
   if (missing.length) throw new Error(`The app was built without ${missing.join(' and ')}`);
 }

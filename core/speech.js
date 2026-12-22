@@ -11,9 +11,9 @@ export { graphemes, tidy };
 /** How the pet feels about a line. The agent picks one with `--mood`.
  * @typedef {'happy'|'sulky'|'shocked'|'thinking'|'worried'|'curious'} Mood */
 
-/** `agent`: written by the working agent through the say command. The others are fixed lines: an agent that stopped, and a
- * reminder about a question nobody answered.
- * @typedef {'agent'|'finished'|'question'|'trouble'|'reminder'} Source */
+/** `agent`: written by the working agent through the say command. `own`: the pet's own chat with the owner. The others are
+ * fixed lines: an agent that stopped, and a reminder about a question nobody answered.
+ * @typedef {'agent'|'own'|'finished'|'question'|'trouble'|'reminder'} Source */
 
 /**
  * - `cwd` is the folder the agent's session belongs to.
@@ -34,7 +34,7 @@ export const MOODS = ['happy', 'sulky', 'shocked', 'thinking', 'worried', 'curio
  * @returns {Speech}
  */
 export function createSpeech({ text, mood = null, cwd, source, at }) {
-  const stays = source === 'question' || source === 'trouble' || source === 'reminder';
+  const stays = source !== 'agent' && source !== 'finished';
   return { text, mood, cwd, project: projectOf(cwd), source, at, session: '', chat: '', isBox: false, stays, isBack: false };
 }
 
@@ -116,6 +116,8 @@ export class SpeechQueue {
   add(speech) {
     if (speech.source === 'agent') {
       this.#lastAgentLine.set(speech.cwd, speech.at);
+    } else if (speech.source === 'own') {
+      this.#waiting = this.#waiting.filter((other) => other.source !== 'own');
     } else {
       this.#waiting = this.#waiting
         .filter((other) => other.source === 'agent' || other.session !== speech.session)

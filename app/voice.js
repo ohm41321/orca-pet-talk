@@ -1,4 +1,4 @@
-// Recorded lines, if the character has any. Nothing is sent anywhere while the app runs.
+// Recorded lines, if the character has any. No voice service is called while the app runs.
 
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';

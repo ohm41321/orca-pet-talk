@@ -18,8 +18,11 @@ test('choices are still there after a restart', (t) => {
   assert.deepEqual([settings.quiet, settings.aloud, settings.petPosition], [false, false, null]);
   settings.aloud = true;
   settings.petPosition = { x: 12, y: 34.5 };
+  settings.chatsPerDay = 0;
+  settings.chatDay = { day: '2026-12-22', count: 2, nextAt: 1234 };
   const next = new Settings(file);
   assert.deepEqual([next.quiet, next.aloud, next.petPosition], [false, true, { x: 12, y: 34.5 }]);
+  assert.deepEqual([next.chatsPerDay, next.chatDay], [0, { day: '2026-12-22', count: 2, nextAt: 1234 }], 'never is a choice too');
   next.quiet = true;
   assert.deepEqual([new Settings(file).quiet, new Settings(file).aloud], [true, true]);
   assert.deepEqual(readdirSync(join(file, '..')), ['settings.json'], 'no half-written file is left');
@@ -39,10 +42,11 @@ test('the same place again is not written', (t) => {
 test('a damaged file is like a new one', (t) => {
   const file = place(t);
   new Settings(file).quiet = true;
-  for (const damaged of ['', '{"quiet": tr', 'null', '[]', '{"quiet":"yes","aloud":1,"petPosition":{"x":"1","y":null}}']) {
+  for (const damaged of ['', '{"quiet": tr', 'null', '[]', '{"quiet":"yes","aloud":1,"petPosition":{"x":"1","y":null},"chatsPerDay":99,"chatDay":{"day":1,"count":0,"nextAt":0}}']) {
     writeFileSync(file, damaged);
     const settings = new Settings(file);
     assert.deepEqual([settings.quiet, settings.aloud, settings.petPosition], [false, false, null], damaged);
+    assert.deepEqual([settings.chatsPerDay, settings.chatDay], [null, null], damaged);
   }
 });
 

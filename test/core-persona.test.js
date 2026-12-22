@@ -33,7 +33,7 @@ function problemIn(text) {
 }
 
 test('the characters that come with the app are read as they are written', () => {
-  for (const id of ['mochi', 'khanom']) assert.deepEqual(readPersona(json(id)), JSON.parse(json(id)));
+  for (const id of ['mochi', 'khanom']) assert.deepEqual(readPersona(json(id)), { chatsPerDay: 0, ...JSON.parse(json(id)) });
   assert.equal(problemIn(`\uFEFF${good}`), null, 'Notepad saves with a byte order mark');
   assert.equal(labelsOf(mochi), LABELS.en);
   assert.equal(problem((character) => delete character.voice), null, 'recordings are optional');
@@ -86,6 +86,14 @@ test('a name and a language are enough: every line that is left out has one to s
     const some = readPersona(JSON.stringify({ id: 'poko', name: 'Poko', language, lines: { sent: 'Off it goes!' } }));
     assert.deepEqual(some.lines, { ...all.lines, sent: 'Off it goes!' });
   }
+});
+
+test('how often the pet starts a chat is a small whole number', () => {
+  for (const times of ['3', 1.5, -1, 11, null]) {
+    const expected = times === null ? null : 'chatsPerDay: a whole number from 0 to 10';
+    assert.equal(problem((character) => (character.chatsPerDay = times)), expected, String(times));
+  }
+  assert.equal(readPersona(JSON.stringify({ ...JSON.parse(good), chatsPerDay: 3 })).chatsPerDay, 3);
 });
 
 test('a misspelt field is named, because leaving one out is no mistake', () => {

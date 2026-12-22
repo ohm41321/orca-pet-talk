@@ -49,7 +49,7 @@ export function readCharacter(folder) {
 export function copyCharacter(from, to) {
   fs.mkdirSync(path.join(to, 'voice'), { recursive: true });
   const recordings = namesIn(path.join(from, 'voice')).filter((name) => /\.(m4a|mp3|wav)$/i.test(name) && !name.startsWith('.'));
-  for (const name of ['character.json', ...recordings.map((each) => path.join('voice', each))]) {
+  for (const name of ['character.json', 'persona.md', ...recordings.map((each) => path.join('voice', each))]) {
     fs.writeFileSync(path.join(to, name), fs.readFileSync(path.join(from, name)));
   }
 }

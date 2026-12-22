@@ -6,7 +6,7 @@ tests, `npm run check` type-checks. The app runs in Electron; Orca itself is nev
 | Folder | What | May import |
 | --- | --- | --- |
 | `core/` | What the pet says and when. Pure functions and small classes; no Electron, no files except `project.js` | `node:` only |
-| `system/` | Orca's window, files and command; the mailbox; session files; the microphone | `core/`, `koffi`, `node:` |
+| `system/` | Orca's window, files and command; the mailbox; session files; the microphone; the quiet question to Claude or Codex | `core/`, `koffi`, `node:` |
 | `app/` | Electron: the bubble, the gear, the tray, the voice, and `pet-talk.js`, which ties it all together | everything |
 | `bin/` | The `<id>-say` command agents call | `node:` only |
 | `setup/` with `install.js` `uninstall.js` `make-voice.js` | Installing and removing, run with plain Node and not part of the installed app. A new runtime dependency has to be named in `setup/build.js` | `core/`, `system/paths.js`, `node:`, `@electron/packager` |
@@ -24,7 +24,7 @@ tests, `npm run check` type-checks. The app runs in Electron; Orca itself is nev
 ```js
 // core/speech.js
 /** @typedef {'happy'|'sulky'|'shocked'|'thinking'|'worried'|'curious'} Mood */
-/** @typedef {'agent'|'finished'|'question'|'trouble'|'reminder'} Source */
+/** @typedef {'agent'|'own'|'finished'|'question'|'trouble'|'reminder'} Source   own: the pet's own chat */
 /** @typedef {{ name: string, worktree: string|null, label: string }} Project   from core/project.js */
 /** @typedef {{ text: string, mood: Mood|null, cwd: string, project: Project, source: Source, at: number,
  *    session: string, chat: string, isBox: boolean, stays: boolean, isBack: boolean }} Speech */
@@ -42,7 +42,7 @@ graphemes(text); tidy(text, max = 180); fill(line, { slot: value })
 LABELS = { en: Labels, th: Labels }
 
 // core/persona.js
-/** @typedef {{ id, name, language: 'en'|'th', lines: Lines, voice?: Record<string, string[]> }} Persona */
+/** @typedef {{ id, name, language: 'en'|'th', lines: Lines, chatsPerDay: number, voice?: Record<string, string[]> }} Persona */
 readPersona(json: string) -> Persona          // throws PersonaError; the message names the field
 labelsOf(persona) -> Labels;  recordings(persona) -> { file: string, text: string }[];  fill(line, { slot: value })
 
@@ -57,8 +57,20 @@ projectOf(folder, home = os.homedir()) -> Project
  *    cwd: string, at: number, tookMs: number|null }} Stop */
 /** @typedef {{ type: 'stopped', stop: Stop } | { type: 'replied', session: string, calls: string[], at: number }} Happening */
 needsAnswer(stop); speechFor(stop, persona) -> Speech
-class OpenQuestions { add(stop); contains(session); replied(session, calls) -> boolean; isDue(now);
+class OpenQuestions { isEmpty; add(stop); contains(session); replied(session, calls) -> boolean; isDue(now);
                       reminder(now, persona) -> { speech: Speech, level: number }|null }
+
+// core/chat-times.js        when the pet starts a chat by itself
+/** @typedef {{ day: string, count: number, nextAt: number }} ChatDay */
+class ChatTimes({ saved: { chatDay: ChatDay|null }, random }) { isDue(now, perDay); started(now, perDay); failed(now) }
+
+// core/workday.js           what the agents did lately, in memory
+class Workday { goesOn(session, at); stopped(stop); isQuiet(now) -> boolean; summary(now) -> string[] }
+
+// core/mind.js              what the pet is told when it thinks for itself
+systemPrompt(persona, manner) -> string;  openerPrompt({ now, work, topic, lately }) -> string
+/** @typedef {{ who: 'pet'|'owner', text: string }} Said */
+replyPrompt({ now, work, talk: Said[] }) -> string;  readThought(answer) -> { mood: Mood|null, text: string }|null
 
 // core/transcript.js        a `line` is one line of a session file, as a string
 claudeFolder(head, home) -> string|null;  claudeNews(line, folder, now) -> Happening|null
@@ -99,6 +111,10 @@ new OrcaChat({ running: () => { pid, exe }|null })
   .idOfSession(session) -> string|null
   .send(text, chat, labels) -> Promise<{ kind: 'sent' } | { kind: 'blocked' } | { kind: 'refused', why: string } | { kind: 'unsure' }>
 
+// system/agent-cli.js
+new AgentCli({ folder, system, findPath })
+  .ask(prompt) -> Promise<{ kind: 'said', text: string } | { kind: 'failed', why: string } | null>   // null: no agent there
+
 // system/listener.js
 new Listener({ petId, heard(speech), happened(happening) }).start() / .stop()
 
@@ -106,7 +122,7 @@ new Listener({ petId, heard(speech), happened(happening) }).start() / .stop()
 isMicrophoneOn() -> Promise<boolean>   // rejects when it cannot be told
 
 // app/pet-talk.js
-new PetTalk({ persona, voiceFolder: string|null }).start() / .stop()
+new PetTalk({ persona, manner: string, voiceFolder: string|null }).start() / .stop()
 ```
 
 ## The mailbox
@@ -128,6 +144,20 @@ a heading in it would otherwise take in the rules after it.
 
 `SETUP.md` is for the agent of somebody who has only the link. Its examples are checked by `test/setup-install.test.js`.
 
+## The pet's own chat
+
+A line with the source `own` was thought up by the pet and not by an agent at work. Its answer goes to `mind.ask` and not to a chat
+in Orca. Choices worth knowing:
+
+- **Claude Code or Codex as a command**, not a chat in Orca and not an API: the owner has logged in already, and nothing shows up in
+  their list of chats. `--no-session-persistence` and `--ephemeral` also keep the listener from taking the pet's own thinking for
+  an agent that has finished.
+- **Nothing of the owner's setup is loaded**: their CLAUDE.md tells agents to speak through the pet, and hooks are for work. For
+  Claude that is `--safe-mode`; an older version that does not know it answers with an error, and Codex is asked instead.
+- **What was typed never reaches a command line.** Prompts go through standard input and the system prompt through a file, because
+  on Windows an agent can be a `.cmd` file.
+- **Two silences.** A chat the owner began, or switched on just now, says why it failed. One the pet wanted to start does not.
+
 ## Installed files
 
 | | macOS | Windows | Linux |
@@ -135,7 +165,7 @@ a heading in it would otherwise take in the rules after it.
 | App | `~/Applications/<Name> Pet Talk.app` | `%LOCALAPPDATA%\Programs\<id>-pet-talk\` + Start menu | `~/.local/share/<id>-pet-talk/` + `.desktop` file |
 | Command | `~/.local/bin/<id>-say` | `%USERPROFILE%\.local\bin\<id>-say` (sh) and `.cmd` | `~/.local/bin/<id>-say` |
 | Rules | `~/.claude/<id>-pet.md` and an import line in `~/.claude/CLAUDE.md`; a marked block in `~/.codex/AGENTS.md` | same | same |
-| Settings | Electron's `userData`, `<appData>/<id>-pet-talk/settings.json`: `quiet`, `aloud`, `petPosition` | same | same |
+| Settings | Electron's `userData`, `<appData>/<id>-pet-talk/settings.json`: `quiet`, `aloud`, `petPosition`, `chatsPerDay`, `chatDay`; and `mind/system.md`, the prompt of the pet's own chats | same | same |
 
-The character travels inside the app: `<resources>/character/character.json` and `<resources>/character/voice/`. The app answers a
+The character travels inside the app: `character.json`, `persona.md` and `voice/` in `<resources>/character/`. The app answers a
 second start with `--quit` by closing, which is how the installer stops it.

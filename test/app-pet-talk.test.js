@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { PetTalk } from '../app/pet-talk.js';
+import { ChatTimes } from '../core/chat-times.js';
 import { LABELS } from '../core/labels.js';
 import { readPersona } from '../core/persona.js';
 import { createSpeech } from '../core/speech.js';
@@ -24,7 +25,7 @@ const ON_BUBBLE = { x: 900, y: 600 };
 const AWAY = { x: 10, y: 10 };
 
 /** A pet with a pretended Orca, screen, voice and clock. */
-async function desk({ hasVoice = true } = {}) {
+async function desk({ hasVoice = true, chatsPerDay = 0 } = {}) {
   let now = START;
   /** @type {() => void} */
   let tick = () => {};
@@ -33,6 +34,12 @@ async function desk({ hasVoice = true } = {}) {
     place: /** @type {Place|null} */ (PLACE),
     pointer: AWAY,
     isHere: true,
+    isActive: true,
+    isInCall: false,
+    /** What the pet asked its mind, and how to answer. @type {string[]} */
+    thoughts: [],
+    /** @type {(answer: Awaited<ReturnType<Parts['mind']['ask']>>) => void} */
+    think: () => {},
     isMicrophoneFree: true,
     microphoneLooks: 0,
     looks: 0,
@@ -41,6 +48,7 @@ async function desk({ hasVoice = true } = {}) {
     isDrawn: true,
     isBusy: false,
     canAnswer: false,
+    project: '',
     /** @type {{ answer: Answer, why?: string }} */
     answer: { answer: 'closed' },
     /** @type {{ text: string, chat: string }[]} */
@@ -54,7 +62,7 @@ async function desk({ hasVoice = true } = {}) {
   };
   /** @type {Speech|null} */
   let speech = null;
-  const settings = { quiet: false, aloud: true };
+  const settings = { quiet: false, aloud: true, chatsPerDay: /** @type {number|null} */ (chatsPerDay), chatDay: null };
   const loginItem = { isAvailable: true, isOn: false };
   const gear = { isVisible: false };
   /** @type {Parts} */
@@ -67,6 +75,12 @@ async function desk({ hasVoice = true } = {}) {
         world.arrive = arrive;
       }),
     },
+    mind: {
+      ask: (prompt) => new Promise((answer) => {
+        world.thoughts.push(prompt);
+        world.think = answer;
+      }),
+    },
     listener: { start: () => world.log.push('listener on'), stop: () => world.log.push('listener off') },
     bubble: {
       get bounds() {
@@ -77,7 +91,7 @@ async function desk({ hasVoice = true } = {}) {
       },
       say(next, canAnswer) {
         speech = next;
-        Object.assign(world, { canAnswer, answer: { answer: 'closed' }, shown: null });
+        Object.assign(world, { canAnswer, project: next.project.label, answer: { answer: 'closed' }, shown: null });
       },
       answer: (answer, why) => (world.answer = { answer, why }),
       place: () => {},
@@ -102,8 +116,10 @@ async function desk({ hasVoice = true } = {}) {
     },
     settings,
     loginItem,
-    owner: { isHere: () => world.isHere, pointer: () => world.pointer },
+    owner: { isHere: () => world.isHere, isActive: () => world.isActive, isInCall: async () => world.isInCall, pointer: () => world.pointer },
     clock: { now: () => now, every: (_ms, run) => ((tick = run), () => world.log.push('clock off')) },
+    chatTimes: new ChatTimes({ saved: settings, random: () => 0 }),
+    random: () => 0,
     quit: () => world.log.push('quit'),
   };
   const pet = new PetTalk({ persona, parts });
@@ -127,11 +143,16 @@ async function desk({ hasVoice = true } = {}) {
     }
   };
   const choose = (/** @type {string} */ label) => {
-    const entry = pet.menu().find((each) => each.label === label);
+    const entry = pet.menu().flatMap((each) => [each, ...(each.submenu ?? [])]).find((each) => each.label === label);
     assert.ok(entry?.click, `${label} is in the menu`);
     entry.click();
   };
-  return { pet, world, settings, loginItem, gear, agentSays, stops, asks, ownerWrites, wait, choose };
+  /** What the pet thinks of, once it was asked. @param {string} text */
+  const thinks = async (text) => {
+    world.think({ kind: 'said', text });
+    await wait(0.5);
+  };
+  return { pet, thinks, world, settings, loginItem, gear, agentSays, stops, asks, ownerWrites, wait, choose };
 }
 
 const question = lines.question.replace('{question}', 'Blue or red?');
@@ -571,7 +592,7 @@ test('the menu shows how things are and changes them', async () => {
   const { pet, world, settings, loginItem, choose, wait } = await desk();
   const shape = () => pet.menu().map(({ label, type, checked }) => [label ?? type, checked]);
   assert.deepEqual(shape(), [
-    [labels.voice, true], [labels.rest, false], [labels.test, undefined], [labels.login, false], ['separator', undefined], [labels.quit, undefined],
+    ['Talk to Mochi', undefined], [labels.chats, undefined], ['separator', undefined], [labels.voice, true], [labels.rest, false], [labels.test, undefined], [labels.login, false], ['separator', undefined], [labels.quit, undefined],
   ]);
   choose(labels.login);
   assert.equal(loginItem.isOn, true);
@@ -591,7 +612,193 @@ test('the menu shows how things are and changes them', async () => {
 test('the menu leaves out what is not there', async () => {
   const { pet, loginItem } = await desk({ hasVoice: false });
   loginItem.isAvailable = false;
-  assert.deepEqual(pet.menu().map((entry) => entry.label), [labels.rest, labels.test, undefined, labels.quit]);
+  assert.deepEqual(pet.menu().slice(3).map((entry) => entry.label), [labels.rest, labels.test, undefined, labels.quit]);
+});
+
+// The pet's own chat
+
+const HOUR = 60 * MINUTE;
+
+test('the pet starts a chat, as often as chosen', async () => {
+  const { world, wait, thinks, pet } = await desk({ chatsPerDay: 1 });
+  await wait(14 * MINUTE);
+  assert.equal(world.thoughts.length, 0, 'not right away');
+  await wait(2 * MINUTE);
+  assert.equal(world.thoughts.length, 1);
+  assert.equal(world.shown, null, 'it thinks first');
+  await thinks('curious: Tea or coffee?');
+  assert.equal(world.shown, 'Tea or coffee?');
+  assert.equal(world.canAnswer, true);
+  await wait(HOUR);
+  assert.equal(world.shown, 'Tea or coffee?', 'it waits for an answer');
+  assert.deepEqual(world.aloud, [], 'and does not nag');
+  pet.close();
+  await wait(5 * HOUR);
+  assert.equal(world.thoughts.length, 1, 'once a day is once a day');
+});
+
+test('no chat while something else is going on', async () => {
+  const { world, wait, settings, asks, agentSays, stops, ownerWrites, pet } = await desk({ chatsPerDay: 3 });
+  await wait(1);
+  /** @param {string} what @param {() => unknown} begin @param {() => unknown} end */
+  const during = async (what, begin, end) => {
+    await begin();
+    await wait(25 * MINUTE);
+    assert.equal(world.thoughts.length, 0, what);
+    end();
+  };
+  await during('a break', () => (settings.quiet = true), () => (settings.quiet = false));
+  await during('nobody there', () => (world.isActive = false), () => (world.isActive = true));
+  await during('a call', () => (world.isInCall = true), () => (world.isInCall = false));
+  await during('no pet on the screen', () => (world.place = null), () => (world.place = PLACE));
+  await during('a line that waits for the owner', () => agentSays('Look here!', { stays: true }), () => pet.close());
+  await during('an agent at work', () => ownerWrites(), () => stops({}));
+  world.isHere = false;
+  const askAndClose = async () => {
+    asks();
+    await wait(1);
+    pet.close();
+  };
+  await during('a question that is still open, though its bubble was closed', askAndClose, () => ownerWrites());
+  world.isHere = true;
+  stops({});
+  pet.close();
+  await wait(2 * MINUTE);
+  assert.equal(world.thoughts.length, 0, 'the owner may be reading the reply');
+  await wait(2 * MINUTE);
+  assert.equal(world.thoughts.length, 1);
+  assert.match(world.thoughts[0], /- Shop: 2 finished replies/);
+});
+
+test('never means never, until it is chosen in the menu', async () => {
+  const { pet, world, settings, wait, choose, thinks } = await desk();
+  await wait(3 * HOUR);
+  assert.equal(world.thoughts.length, 0);
+  const choices = () => pet.menu()[1].submenu?.map(({ label, type, checked }) => [label, type, checked]);
+  assert.deepEqual(choices(), [['Never', 'radio', true], ['Up to 1 a day', 'radio', false], ['Up to 3 a day', 'radio', false], ['Up to 5 a day', 'radio', false]]);
+  choose('Up to 3 a day');
+  assert.equal(settings.chatsPerDay, 3);
+  assert.deepEqual(choices()?.map(([, , checked]) => checked), [false, false, true, false]);
+  assert.equal(world.thoughts.length, 1, 'the owner sees at once what they get');
+  await thinks('happy: Finally!');
+  assert.equal(world.shown, 'Finally!');
+  choose('Up to 5 a day');
+  assert.equal(world.thoughts.length, 1, 'only the first time');
+  choose('Never');
+  pet.close();
+  await wait(12 * HOUR);
+  assert.equal(world.thoughts.length, 1);
+});
+
+test('switched on where no agent can think, the pet says why; later it keeps that to itself', async () => {
+  const { pet, world, wait, choose } = await desk();
+  choose('Up to 3 a day');
+  world.think(null);
+  await wait(1);
+  assert.equal(world.shown, lines.speechless.replace('{reason}', labels.noAgent));
+  pet.close();
+  await wait(50 * MINUTE);
+  assert.equal(world.thoughts.length, 1);
+  await wait(15 * MINUTE);
+  assert.equal(world.thoughts.length, 2, 'tried again after an hour');
+  world.think({ kind: 'failed', why: 'usage limit' });
+  await wait(1);
+  assert.equal(world.shown, null);
+});
+
+test('the owner and the pet talk', async () => {
+  const { pet, world, wait, choose, thinks } = await desk();
+  choose('Talk to Mochi');
+  await wait(0.5);
+  assert.equal(world.shown, lines.listening);
+  assert.deepEqual(world.answer, { answer: 'writing', why: undefined }, 'ready to write');
+  assert.equal(world.project, 'Mochi', 'not the name of some project');
+  pet.send(' I am tired ');
+  assert.equal(world.answer.answer, 'sending');
+  assert.deepEqual(world.sent, [], 'no chat in Orca hears of it');
+  assert.ok(world.thoughts[0].includes(`You: ${lines.listening}\nOwner: I am tired\n`));
+  await thinks('worried: Then rest a little.');
+  assert.equal(world.shown, 'Then rest a little.');
+  assert.equal(world.answer.answer, 'closed');
+  pet.click();
+  pet.send('OK');
+  assert.ok(world.thoughts[1].includes(`Owner: I am tired\nYou: Then rest a little.\nOwner: OK\n`));
+  await thinks('happy: Good.');
+  pet.close();
+  choose('Talk to Mochi');
+  await wait(0.5);
+  pet.send('Me again');
+  assert.doesNotMatch(world.thoughts[2], /tired/, 'a new chat begins from nothing');
+});
+
+test('a thought that does not come keeps what was written, and can be tried again', async () => {
+  const { pet, world, wait, choose, thinks } = await desk();
+  choose('Talk to Mochi');
+  await wait(0.5);
+  pet.send('Hello?');
+  world.think({ kind: 'failed', why: 'usage limit' });
+  await wait(0.5);
+  assert.deepEqual(world.answer, { answer: 'failed', why: lines.speechless.replace('{reason}', 'usage limit') });
+  pet.send('Hello?');
+  assert.equal(world.thoughts[1].split('Owner: Hello?').length, 2, 'said once');
+  await thinks('happy: Hi!');
+  assert.equal(world.shown, 'Hi!');
+});
+
+test('closing while the pet thinks ends the chat', async () => {
+  const { pet, world, wait, choose, thinks } = await desk();
+  choose('Talk to Mochi');
+  await wait(0.5);
+  pet.send('Bye');
+  pet.close();
+  await thinks('sulky: Wait!');
+  await wait(MINUTE);
+  assert.equal(world.shown, null);
+});
+
+test('work goes first, and the chat goes on after it', async () => {
+  const { pet, world, wait, choose, thinks, agentSays } = await desk();
+  choose('Talk to Mochi');
+  await wait(0.5);
+  pet.send('Hello');
+  await thinks('happy: Hi!');
+  agentSays('The build is red.');
+  await wait(9);
+  assert.equal(world.shown, 'The build is red.');
+  await wait(10);
+  assert.equal(world.shown, 'Hi!');
+  pet.click();
+  pet.send('How are you?');
+  assert.match(world.thoughts[1], /Owner: Hello\nYou: Hi!\nOwner: How are you\?/);
+});
+
+test('wanting to talk does not lose what waits for the owner, nor what is being written', async () => {
+  const { pet, world, wait, choose, asks } = await desk();
+  asks();
+  await wait(1);
+  pet.click();
+  choose('Talk to Mochi');
+  await wait(1);
+  assert.equal(world.shown, question, 'the answer first');
+  pet.close();
+  asks();
+  await wait(1);
+  choose('Talk to Mochi');
+  await wait(1);
+  assert.equal(world.shown, lines.listening);
+  pet.close();
+  await wait(1);
+  assert.equal(world.shown, question);
+});
+
+test('sent to rest while it thinks, the pet stays silent', async () => {
+  const { world, wait, choose, thinks } = await desk({ chatsPerDay: 3 });
+  await wait(16 * MINUTE);
+  assert.equal(world.thoughts.length, 1);
+  choose(labels.rest);
+  await thinks('happy: Hello!');
+  await wait(MINUTE);
+  assert.equal(world.shown, null);
 });
 
 // The gear

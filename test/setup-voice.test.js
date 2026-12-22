@@ -63,5 +63,5 @@ test('the app gets the character and its recordings, nothing else', (t) => {
   }
   copyCharacter(at('from'), at('to', 'character'));
   const copied = fs.readdirSync(at('to'), { recursive: true }).map((name) => String(name).replaceAll('\\', '/')).sort();
-  assert.deepEqual(copied, ['character', 'character/character.json', 'character/voice', 'character/voice/finished-1.m4a', 'character/voice/hello-1.WAV']);
+  assert.deepEqual(copied, ['character', 'character/character.json', 'character/persona.md', 'character/voice', 'character/voice/finished-1.m4a', 'character/voice/hello-1.WAV']);
 });

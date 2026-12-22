@@ -12,7 +12,8 @@ about the work, and you can answer right in it.
 ![A pet in Orca with a speech bubble](docs/bubble.png)
 
 The words come from the agent that is already working for you: Claude Code and Codex learn to think as your pet and call
-`mochi-say '...'` when it has something to say. No extra model is called, nothing leaves your machine, and Orca is not modified.
+`mochi-say '...'` when it has something to say. Orca is not modified. No extra model is called and nothing else leaves your
+machine, unless you let the pet [start a chat by itself](#a-chat-now-and-then).
 
 **Are you an agent, asked to set this up? Follow [SETUP.md](https://raw.githubusercontent.com/ohm41321/orca-pet-talk/main/SETUP.md).**
 
@@ -64,8 +65,26 @@ If the command is not found, `~/.local/bin` is not on your `PATH`; the installer
   turn. A question with buttons has to be answered in the chat itself.
 - **Reminders.** A question nobody answered comes back after 10 minutes, then after 15, 20 and 30 more. They wait while you are
   away.
-- **One menu.** Point at the pet and click the gear at its feet, or use the cat in the menu bar or system tray: a test line, a
-  break, open at login, and the voice if you have added one.
+- **Talk to it.** "Talk to Mochi" in the menu opens a chat with the pet itself. It can also start one, if you switch that on.
+- **One menu.** Point at the pet and click the gear at its feet, or use the cat in the menu bar or system tray: a chat, a test
+  line, a break, open at login, and the voice if you have added one.
+
+## A chat now and then
+
+Choose in the menu how often the pet starts a chat by itself: never, or up to 1, 3 or 5 times a day. **It is off until you choose.**
+
+- It picks a moment when you are at the computer, no agent is working, nothing waits for your answer, and no app uses the
+  microphone. The chats of a day are hours apart, and one you do not answer is not followed by another. "Take a break" stops them.
+- Answer in the bubble and it answers back. It remembers the chat until you close the bubble, and nothing after that.
+- It has no tools: it cannot see your screen, files or chats, and cannot do any work.
+
+For each line the app asks Claude Code or, where that does not answer, Codex in the background, **with the account you are logged in
+with, so it counts towards your plan**. API keys in the environment are not used. No chat appears in Orca and no session is saved.
+What is sent: the pet's system prompt, the time, this chat, the last few openers, and for the projects of the last twelve hours
+their folder names, how many replies were finished or failed, and when. Claude is asked for its Sonnet model and gets less than a
+thousand tokens a line; Codex adds instructions of its own, about 18,000 tokens when we looked.
+
+`"chatsPerDay": 3` in a `character.json` switches it on for that pet from the start. The menu wins over it.
 
 ## Your own pet, with your own system prompt
 
@@ -90,6 +109,8 @@ Your prompt goes to the agents word for word, after the rules every pet shares (
 language, length, mood and how often the pet speaks. A few rules stay whatever it says: no success before it was checked, no
 secrets in the bubble. It holds for the bubble only, so your agent's work and its replies do not turn into a lighthouse keeper's.
 Every chat reads it, so a few sentences are better than a few pages.
+
+The pet's own chats use the same prompt.
 
 Some lines come from the app and not from an agent: "done", "a question for you", the reminders. The prompt does not change them. Add
 `lines` to `character.json` for your own, as in `characters/mochi`; words in `{braces}` are filled in. The installer names every
