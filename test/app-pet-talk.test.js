@@ -897,16 +897,21 @@ test('sent to rest while it thinks, the pet stays silent', async () => {
 
 // A touch
 
-test('a click on the pet gets an answer, and never the same one twice in a row', async () => {
+test('every click on the pet gets an answer, and never the same one twice in a row', async () => {
   const { world, wait, click } = await desk();
   await click();
   assert.equal(world.shown, lines.poked[0]);
   assert.equal(world.canAnswer, false);
   await click();
-  assert.equal(world.shown, lines.poked[0], 'a hand that goes on is not answered every time');
-  await wait(3);
-  await click();
   assert.equal(world.shown, lines.poked[1], 'the new answer takes the place of the old one');
+  await click();
+  assert.equal(world.shown, lines.poked[0]);
+  await wait(0.25);
+  for (const presses of [4, 5]) {
+    world.button = { presses, moves: 0, isDown: false };
+    await wait(0.25);
+    assert.equal(world.shown, lines.poked[1], 'a double click is one');
+  }
   await wait(6);
   assert.equal(world.shown, null);
   assert.deepEqual([world.sent, world.thoughts, world.aloud], [[], [], []], 'it costs nothing and makes no sound');
@@ -938,16 +943,28 @@ test('a pet that is dragged says something on the way, and the bubble comes alon
 });
 
 test('whatever the pet says while it is dragged comes along', async () => {
-  const { world, agentSays, wait } = await desk();
-  agentSays('Hm, the cache.');
+  const { pet, world, agentSays, wait } = await desk();
+  agentSays('Hm, the cache.', { stays: true });
   world.pointer = ON_PET;
   await wait(0.25);
   world.button = { presses: 1, moves: 0, isDown: true };
   await wait(0.25);
   world.pointer = { x: ON_PET.x - 300, y: ON_PET.y };
   await wait(0.25);
-  assert.equal(world.shown, 'Hm, the cache.');
+  assert.equal(world.shown, lines.dragged[0]);
   assert.equal(world.bubbleAt.at(-1), PLACE.pet.x - 300);
+  world.button = { presses: 1, moves: 0, isDown: false };
+  await wait(6);
+  assert.equal(world.shown, 'Hm, the cache.', 'and what it said before is there again');
+
+  pet.click();
+  world.isBusy = true;
+  world.button = { presses: 2, moves: 0, isDown: true };
+  await wait(0.25);
+  world.pointer = ON_PET;
+  await wait(0.25);
+  assert.deepEqual([world.shown, world.answer.answer], ['Hm, the cache.', 'writing'], 'an answer that is being written is left alone');
+  assert.equal(world.bubbleAt.at(-1), PLACE.pet.x);
 });
 
 test('a hand on the pet is followed closely, so that a quick drag is measured right', async () => {
@@ -979,17 +996,41 @@ test('a hand on the pet is followed closely, so that a quick drag is measured ri
   assert.deepEqual(often(), [250], 'the hand is gone, and the bubble stands still');
 });
 
-test('a touch never takes the place of a line that says something', async () => {
-  const { world, agentSays, asks, wait, click } = await desk();
+test('a touch is answered whatever is on screen, and that comes back', async () => {
+  const { pet, world, agentSays, asks, wait, click } = await desk();
   agentSays('Hm, the cache.');
   await wait(0.25);
   await click();
+  assert.equal(world.shown, lines.poked[0]);
+  await wait(6);
   assert.equal(world.shown, 'Hm, the cache.');
-  await wait(10);
+  await wait(15);
+  assert.equal(world.shown, null);
+
   asks();
   await wait(0.25);
+  for (const next of [lines.poked[1], question, lines.poked[0], question]) {
+    await click();
+    assert.equal(world.shown, next, 'the only question gives way to a joke, and the next click brings it back');
+  }
   await click();
-  assert.equal(world.shown, question);
+  await wait(6);
+  assert.equal(world.shown, question, 'it also comes back by itself');
+  pet.close();
+  await wait(1);
+  assert.equal(world.shown, null, 'once');
+});
+
+test('a field that was opened and left empty is not in the way of a click', async () => {
+  const { pet, world, asks, wait, click } = await desk();
+  asks();
+  await wait(1);
+  pet.click();
+  assert.equal(world.answer.answer, 'writing');
+  await click();
+  assert.equal(world.shown, lines.poked[0]);
+  await wait(6);
+  assert.deepEqual([world.shown, world.answer.answer], [question, 'closed']);
 });
 
 test('a click on the pet brings back a question that was closed, to be answered', async () => {
@@ -1070,7 +1111,7 @@ test('what an agent says comes right after the answer to a touch', async () => {
   const { world, agentSays, wait, click } = await desk();
   await click();
   agentSays('Hm, the cache.');
-  await click();
+  await wait(1);
   assert.equal(world.shown, lines.poked[0]);
   await wait(5);
   assert.equal(world.shown, 'Hm, the cache.');

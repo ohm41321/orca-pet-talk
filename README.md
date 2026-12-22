@@ -79,8 +79,8 @@ Your choices in the menu stay as they are.
   away.
 - **Talk to it.** "Talk to Mochi" in the menu opens a chat with the pet itself. It can also start one, if you switch that on.
 - **It feels your hand.** Click the pet, and it brings back the newest question you have not answered; click again for the one before
-  it. Questions can be opened like that for a day. With none open, a click or a drag gets one of its `poked` or `dragged` lines, never
-  in place of another line. While you drag it, the bubble stays on its head.
+  it. Questions can be opened like that for a day. With no other one open, and for a drag, it says one of its `poked` or `dragged`
+  lines; what was on screen comes back after that. While you drag it, the bubble stays on its head.
 - **One menu.** Point at the pet and click the gear at its feet, or use the cat in the menu bar or system tray: a chat, a test
   line, a break, open at login, and the voice if you have added one.
 

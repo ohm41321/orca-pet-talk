@@ -82,9 +82,9 @@ const LONG_TURN_MS = 60_000;
 const CHAT_LOOK_MS = 10_000;
 const OPENS_FIELD_MS = 5_000;
 const CHAT_CHOICES = [0, 1, 3, 5];
-/** What the pet says to a touch is over soon, and a hand that goes on does not get an answer every time. */
+/** What the pet says to a touch is over soon. */
 const TOUCH_LINE_MS = 5_000;
-const TOUCH_REST_MS = 3_000;
+const DOUBLE_CLICK_MS = 300;
 /** Openers and topics that are not to come again soon. */
 const NOT_AGAIN = 5;
 
@@ -122,8 +122,9 @@ export class PetTalk {
   #following = null;
   /** Where the bubble was last put, and when that changed. @type {{ place: Place|null, at: number }} */
   #put = { place: null, at: -Infinity };
-  /** The last answer to a touch. @type {{ speech: Speech|null, at: number }} */
-  #touched = { speech: null, at: -Infinity };
+  /** What it last said to a touch. @type {Speech|null} */
+  #joke = null;
+  #pokedAt = -Infinity;
   /** @type {() => void} */
   #stopTicking = () => {};
 
@@ -288,7 +289,7 @@ export class PetTalk {
       this.#setAnswer(speaking, 'writing');
     }
     // What it says about being carried is not over while it is.
-    if (this.#touches.isDragging && speaking.speech === this.#touched.speech) return;
+    if (this.#touches.isDragging && speaking.speech === this.#joke) return;
     // The bubble waits for a pointer moving over it and for an answer being written, but not for a field left empty.
     if (this.#isPointedAt(bubble.bounds) || speaking.answer === 'sending' || (speaking.answer !== 'closed' && bubble.isBusy)) return;
     speaking.leftMs -= TICK_MS;
@@ -313,7 +314,7 @@ export class PetTalk {
 
   /** The owner wants another line first. A joke is not worth coming back. @param {Speaking} speaking */
   #putBack({ speech }) {
-    if (speech !== this.#touched.speech) this.#queue.putBack(speech);
+    if (speech !== this.#joke) this.#queue.putBack(speech);
   }
 
   /** @param {Speech} speech @param {string|null} chat @param {number} [leftMs] @param {boolean} [isTyped] */
@@ -510,10 +511,7 @@ export class PetTalk {
     const wasDragging = this.#touches.isDragging;
     const touch = this.#touches.look({ now: clock.now(), pointer: owner.pointer(), button, grab: (point) => this.#petAt(point) });
     if (!touch) return;
-    if (touch.kind === 'poked') {
-      if (!this.#openQuestion()) this.#answerTouch('poked');
-      return;
-    }
+    if (touch.kind === 'poked') return this.#answerTouch('poked');
     const place = pet.moved(touch.place, touch.by);
     // The hand is on it wherever it goes, and may take it again at once.
     this.#petSeen = { rect: place.pet, at: clock.now() };
@@ -528,37 +526,50 @@ export class PetTalk {
     return place?.exact && contains(spriteRect(place.pet), point) && !gear.takes(point) ? place : null;
   }
 
-  /** A click brings back a question that is still open, and each further click the one before it. True when there was one. */
-  #openQuestion() {
+  /**
+   * A click brings back a question that is still open, and each further click the one before it. Otherwise the pet jokes. The owner
+   * did it on purpose, so there is always an answer, and what was on screen comes back after it.
+   * @param {'poked'|'dragged'} kind
+   */
+  #answerTouch(kind) {
     const { settings, clock } = this.#parts;
+    const now = clock.now();
+    if (settings.quiet || this.#isAnswering()) return;
+    if (kind === 'poked') {
+      if (now - this.#pokedAt < DOUBLE_CLICK_MS) return;
+      this.#pokedAt = now;
+    }
     const speaking = this.#speaking;
-    if (settings.quiet || (speaking && speaking.answer !== 'closed')) return false;
     const shown = speaking && speaking.speech.source !== 'agent' ? speaking.speech.session : null;
-    const question = this.#questions.open(clock.now(), this.#persona, shown);
-    if (!question) return false;
+    const question = kind === 'poked' ? this.#questions.open(now, this.#persona, shown) : null;
+    const speech = question ?? this.#jokeAbout(kind);
+    if (!speech) return;
     if (speaking) this.#putBack(speaking);
-    // It may still be waiting for its turn.
-    this.#queue.dropNotices(question.session);
-    this.#say(question, this.#chatOf(question));
+    if (question) {
+      // It may still be waiting for its turn.
+      this.#queue.dropNotices(question.session);
+      this.#say(question, this.#chatOf(question));
+    } else {
+      this.#joke = speech;
+      this.#say(speech, null, TOUCH_LINE_MS, false);
+    }
     this.#show();
-    return true;
   }
 
-  /** A joke, so it never takes the place of a line that says something. @param {'poked'|'dragged'} kind */
-  #answerTouch(kind) {
-    const { settings, clock, random } = this.#parts;
-    const { speech: last, at } = this.#touched;
-    const isFree = this.#speaking ? this.#speaking.speech === last : this.#queue.isEmpty;
-    if (settings.quiet || !isFree || clock.now() - at < TOUCH_REST_MS) return;
+  /** An answer is being written, or on its way. A field that was left empty does not count. */
+  #isAnswering() {
+    const answer = this.#speaking?.answer ?? 'closed';
+    return answer === 'writing' ? this.#parts.bubble.isBusy : answer !== 'closed';
+  }
+
+  /** @param {'poked'|'dragged'} kind */
+  #jokeAbout(kind) {
     const all = this.#persona.lines[kind];
-    const others = all.filter((line) => line !== last?.text);
+    const others = all.filter((line) => line !== this.#joke?.text);
     const lines = others.length ? others : all;
-    if (!lines.length) return;
-    const text = lines[Math.floor(random() * lines.length)];
-    const speech = this.#ownLine({ text, mood: kind === 'poked' ? 'sulky' : 'shocked' }, 'agent');
-    this.#touched = { speech, at: clock.now() };
-    this.#say(speech, null, TOUCH_LINE_MS, false);
-    this.#show();
+    if (!lines.length) return null;
+    const text = lines[Math.floor(this.#parts.random() * lines.length)];
+    return this.#ownLine({ text, mood: kind === 'poked' ? 'sulky' : 'shocked' }, 'agent');
   }
 
   // The gear
