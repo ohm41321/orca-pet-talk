@@ -301,11 +301,19 @@ export class PetTalk {
   }
 
   #next() {
-    const { clock, chat } = this.#parts;
-    const speech = this.#queue.next(clock.now());
-    if (!speech) return null;
-    if (speech.source === 'own') return this.#say(speech, OWN_CHAT);
-    return this.#say(speech, speech.isBox ? null : speech.chat || chat.idOfSession(speech.session));
+    const speech = this.#queue.next(this.#parts.clock.now());
+    return speech && this.#say(speech, this.#chatOf(speech));
+  }
+
+  /** Where an answer to it goes. @param {Speech} speech */
+  #chatOf(speech) {
+    if (speech.source === 'own') return OWN_CHAT;
+    return speech.isBox ? null : speech.chat || this.#parts.chat.idOfSession(speech.session);
+  }
+
+  /** The owner wants another line first. A joke is not worth coming back. @param {Speaking} speaking */
+  #putBack({ speech }) {
+    if (speech !== this.#touched.speech) this.#queue.putBack(speech);
   }
 
   /** @param {Speech} speech @param {string|null} chat @param {number} [leftMs] @param {boolean} [isTyped] */
@@ -440,8 +448,7 @@ export class PetTalk {
     // An answer is being written, or on its way.
     if (speaking && speaking.answer !== 'closed') return;
     if (speaking?.speech.source === 'own') return void (speaking.opensFieldUntil = opensFieldUntil);
-    // A joke is not worth coming back.
-    if (speaking && speaking.speech !== this.#touched.speech) this.#queue.putBack(speaking.speech);
+    if (speaking) this.#putBack(speaking);
     this.#say(this.#ownLine({ mood: 'curious', text: this.#persona.lines.listening }), OWN_CHAT).opensFieldUntil = opensFieldUntil;
   }
 
@@ -503,7 +510,10 @@ export class PetTalk {
     const wasDragging = this.#touches.isDragging;
     const touch = this.#touches.look({ now: clock.now(), pointer: owner.pointer(), button, grab: (point) => this.#petAt(point) });
     if (!touch) return;
-    if (touch.kind === 'poked') return this.#answerTouch('poked');
+    if (touch.kind === 'poked') {
+      if (!this.#openQuestion()) this.#answerTouch('poked');
+      return;
+    }
     const place = pet.moved(touch.place, touch.by);
     // The hand is on it wherever it goes, and may take it again at once.
     this.#petSeen = { rect: place.pet, at: clock.now() };
@@ -516,6 +526,22 @@ export class PetTalk {
     const { pet, gear } = this.#parts;
     const place = pet.onScreen();
     return place?.exact && contains(spriteRect(place.pet), point) && !gear.takes(point) ? place : null;
+  }
+
+  /** A click brings back a question that is still open, and each further click the one before it. True when there was one. */
+  #openQuestion() {
+    const { settings, clock } = this.#parts;
+    const speaking = this.#speaking;
+    if (settings.quiet || (speaking && speaking.answer !== 'closed')) return false;
+    const shown = speaking && speaking.speech.source !== 'agent' ? speaking.speech.session : null;
+    const question = this.#questions.open(clock.now(), this.#persona, shown);
+    if (!question) return false;
+    if (speaking) this.#putBack(speaking);
+    // It may still be waiting for its turn.
+    this.#queue.dropNotices(question.session);
+    this.#say(question, this.#chatOf(question));
+    this.#show();
+    return true;
   }
 
   /** A joke, so it never takes the place of a line that says something. @param {'poked'|'dragged'} kind */

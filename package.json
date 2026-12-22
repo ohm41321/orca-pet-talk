@@ -1,6 +1,6 @@
 {
   "name": "orca-pet-talk",
-  "version": "3.3.0",
+  "version": "3.4.0",
   "description": "Speech bubbles for the pet in Orca, written by the agents that are working. macOS, Windows and Linux.",
   "license": "MIT",
   "private": true,

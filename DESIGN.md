@@ -33,7 +33,8 @@ secondsOf(speech); tidy(text, max = 180); graphemes(text) -> string[]; isChat(id
 speechFromSayFile(contents, at, sessionFolder = () => null) -> Speech|null
 messageFor(speech, answer, persona) -> string
 isSettled(speech, session, at) -> boolean
-class SpeechQueue { isEmpty; add(speech); answered(session, at); next(now) -> Speech|null; hasNews(shown); putBack(shown) }
+class SpeechQueue { isEmpty; add(speech); answered(session, at); next(now) -> Speech|null; hasNews(shown);
+                    dropNotices(session); putBack(shown) }
 
 // core/text.js              shared by speech.js and persona.js, which export these too
 graphemes(text); tidy(text, max = 180); fill(line, { slot: value })
@@ -58,7 +59,7 @@ projectOf(folder, home = os.homedir()) -> Project
 /** @typedef {{ type: 'stopped', stop: Stop } | { type: 'replied', session: string, calls: string[], at: number }} Happening */
 needsAnswer(stop); speechFor(stop, persona) -> Speech
 class OpenQuestions { isEmpty; add(stop); contains(session); replied(session, calls) -> boolean; isDue(now);
-                      reminder(now, persona) -> { speech: Speech, level: number }|null }
+                      reminder(now, persona) -> { speech: Speech, level: number }|null; open(now, persona, shown) -> Speech|null }
 
 // core/chat-times.js        when the pet starts a chat by itself
 /** @typedef {{ day: string, count: number, nextAt: number }} ChatDay */

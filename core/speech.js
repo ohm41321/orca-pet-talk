@@ -119,10 +119,9 @@ export class SpeechQueue {
     } else if (speech.source === 'own') {
       this.#waiting = this.#waiting.filter((other) => other.source !== 'own');
     } else {
-      this.#waiting = this.#waiting
-        .filter((other) => other.source === 'agent' || other.session !== speech.session)
-        // The question itself stays; the agent's own words about it need not stay as well.
-        .map((other) => (speech.stays && other.session === speech.session ? { ...other, stays: false } : other));
+      this.dropNotices(speech.session);
+      // The question itself stays; the agent's own words about it need not stay as well.
+      this.#waiting = this.#waiting.map((other) => (speech.stays && other.session === speech.session ? { ...other, stays: false } : other));
     }
     if (speech.source === 'finished' && this.#agentJustSpoke(speech)) return;
 
@@ -166,6 +165,11 @@ export class SpeechQueue {
    */
   hasNews(shown) {
     return this.#waiting.some((speech) => !speech.stays || speech.at > shown.at);
+  }
+
+  /** What the app itself has to say about this session, not what its agent said. @param {string} session */
+  dropNotices(session) {
+    this.#waiting = this.#waiting.filter((other) => other.source === 'agent' || other.session !== session);
   }
 
   /** @param {Speech} shown */

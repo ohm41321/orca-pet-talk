@@ -89,6 +89,32 @@ test('a character may have fewer lines than there are reminders', () => {
   assert.equal(second?.speech.isBox, true);
 });
 
+test('the owner can ask for an open question, and the next reminder counts from there', () => {
+  const questions = new OpenQuestions();
+  assert.equal(questions.open(after(0), mochi, null), null);
+  questions.add(stop('question', { question: 'A or B?', session: 'a' }));
+  questions.add(stop('plan', { session: 'b', call: 'toolu_1', at: after(1) }));
+  const newest = questions.open(after(5), mochi, null);
+  assert.deepEqual([newest?.session, newest?.isBox, newest?.stays, newest?.at], ['b', true, true, after(5)]);
+  const other = questions.open(after(6), mochi, 'b');
+  assert.equal(other?.text, speechFor(stop('question', { question: 'A or B?' }), mochi).text, 'in the words it was asked in first');
+  assert.equal(questions.open(after(6), mochi, 'a')?.session, 'b', 'round again');
+  assert.equal(questions.isDue(after(15)), false);
+  assert.equal(questions.reminder(after(16), mochi)?.speech.session, 'a');
+  questions.replied('b', ['toolu_1']);
+  assert.equal(questions.open(after(17), mochi, 'a'), null, 'it is the only one, and on screen');
+});
+
+test('after the last reminder a question can be asked for until the day is over', () => {
+  const questions = new OpenQuestions();
+  questions.add(stop('question', { question: 'A or B?' }));
+  for (const minutes of [10, 25, 45, 75]) assert.ok(questions.reminder(after(minutes), mochi));
+  assert.equal(questions.isEmpty, true, 'the pet does not wait for it any more');
+  assert.ok(questions.open(after(23 * 60), mochi, null));
+  assert.equal(questions.isDue(after(9999)), false, 'and does not begin to remind again');
+  assert.equal(questions.open(after(24 * 60), mochi, null), null);
+});
+
 test('an answer stops the reminders', () => {
   const questions = new OpenQuestions();
   questions.add(stop('finished', { session: 'done' }));

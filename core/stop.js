@@ -50,10 +50,15 @@ export function speechFor(stop, persona) {
 
 /** Each wait is counted from the line before it. After the last one the pet lets it go. */
 const WAITS_MS = [10, 15, 20, 30].map((minutes) => minutes * 60_000);
+/** After that the chat was most likely left as it is, and the owner wants to hear something else from the pet. */
+const OPEN_FOR_MS = 24 * 60 * 60_000;
 
 /** Questions the owner has not answered yet, and when the pet brings them up again. */
 export class OpenQuestions {
-  /** `said` counts the reminders so far. @type {{ stop: Stop, said: number, next: number }[]} */
+  /**
+   * The newest at the end. `said` counts the reminders so far, and `next` is Infinity after the last one.
+   * @type {{ stop: Stop, said: number, next: number }[]}
+   */
   #open = [];
 
   /** @param {Stop} stop */
@@ -63,13 +68,14 @@ export class OpenQuestions {
     this.#open.push({ stop, said: 0, next: stop.at + WAITS_MS[0] });
   }
 
+  /** Whether the pet still waits for none. */
   get isEmpty() {
-    return this.#open.length === 0;
+    return !this.#open.some((question) => question.next < Infinity);
   }
 
-  /** @param {string} session */
+  /** Whether the pet still waits for this one. @param {string} session */
   contains(session) {
-    return this.#open.some((question) => question.stop.session === session);
+    return this.#open.some((question) => question.stop.session === session && question.next < Infinity);
   }
 
   /**
@@ -101,8 +107,7 @@ export class OpenQuestions {
     if (!due) return null;
     const { stop } = due;
     const level = ++due.said;
-    if (level < WAITS_MS.length) due.next = now + WAITS_MS[level];
-    else this.#open = this.#open.filter((question) => question !== due);
+    due.next = now + (WAITS_MS[level] ?? Infinity);
 
     const { reminders } = persona.lines;
     const line = reminders[Math.min(level, reminders.length) - 1];
@@ -110,5 +115,21 @@ export class OpenQuestions {
     const text = tidy(stop.kind === 'question' && stop.question ? `${line} “${reword(stop.question, persona.words)}”` : line);
     const speech = createSpeech({ text, mood: level === 1 ? 'curious' : 'sulky', cwd: stop.cwd, source: 'reminder', at: now });
     return { speech: { ...speech, session: stop.session, isBox: stop.call !== null }, level };
+  }
+
+  /**
+   * For an owner who asks for it: the newest question. With one on screen the one before that, and after the oldest the newest again.
+   * @param {number} now
+   * @param {Persona} persona
+   * @param {string|null} shown the session whose question is on screen
+   * @returns {Speech|null} null when there is no other
+   */
+  open(now, persona, shown) {
+    this.#open = this.#open.filter(({ stop }) => now - stop.at < OPEN_FOR_MS);
+    const position = this.#open.findIndex(({ stop }) => stop.session === shown);
+    const question = this.#open.at(position > 0 ? position - 1 : -1);
+    if (!question || question.stop.session === shown) return null;
+    if (question.next < Infinity) question.next = now + WAITS_MS[question.said];
+    return speechFor({ ...question.stop, at: now }, persona);
   }
 }

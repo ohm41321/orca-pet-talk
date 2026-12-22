@@ -992,6 +992,80 @@ test('a touch never takes the place of a line that says something', async () => 
   assert.equal(world.shown, question);
 });
 
+test('a click on the pet brings back a question that was closed, to be answered', async () => {
+  const { pet, world, asks, ownerWrites, wait, click } = await desk();
+  asks();
+  await wait(1);
+  pet.close();
+  await wait(1);
+  assert.equal(world.shown, null);
+  await click();
+  assert.equal(world.shown, question);
+  await wait(5 * MINUTE);
+  assert.equal(world.shown, question, 'it stays, as it did the first time');
+  pet.click();
+  pet.send('Red');
+  assert.equal(world.sent[0].chat, 'chat-of-s');
+  world.arrive({ kind: 'sent' });
+  ownerWrites();
+  await wait(5);
+  await click();
+  assert.equal(world.shown, lines.poked[0], 'answered, so there is time for a joke');
+});
+
+test('every further click brings the question before that one, and none gets lost', async () => {
+  const { pet, world, asks, wait, click } = await desk();
+  for (const session of ['a', 'b', 'c']) {
+    asks(`${session}?`, { session });
+    await wait(1);
+    pet.close();
+  }
+  const said = (/** @type {string} */ session) => question.replace('Blue or red?', `${session}?`);
+  for (const session of ['c', 'b', 'a', 'c']) {
+    await click();
+    assert.equal(world.shown, said(session));
+  }
+  for (const next of [said('a'), said('b'), null]) {
+    pet.close();
+    await wait(1);
+    assert.equal(world.shown, next, 'once each');
+  }
+});
+
+test('a question that is still waiting for its turn is not shown twice', async () => {
+  const { pet, world, agentSays, asks, wait, click } = await desk();
+  agentSays('Hm, the cache.', { session: 'other' });
+  await wait(1);
+  asks();
+  await click();
+  assert.equal(world.shown, question);
+  pet.close();
+  await wait(1);
+  assert.equal(world.shown, 'Hm, the cache.', 'what it was saying comes back');
+  pet.close();
+  await wait(1);
+  assert.equal(world.shown, null);
+});
+
+test('a click on the pet leaves an answer that is being written alone, and a pet at rest', async () => {
+  const { pet, world, settings, asks, wait, click } = await desk();
+  asks('Old?', { session: 'old' });
+  await wait(1);
+  asks();
+  await wait(1);
+  pet.close();
+  await wait(1);
+  assert.equal(world.shown, question, 'the old one was on screen first');
+  pet.click();
+  world.isBusy = true;
+  await click();
+  assert.deepEqual([world.shown, world.answer.answer], [question, 'writing']);
+  pet.close();
+  settings.quiet = true;
+  await click();
+  assert.equal(world.shown, null);
+});
+
 test('what an agent says comes right after the answer to a touch', async () => {
   const { world, agentSays, wait, click } = await desk();
   await click();
