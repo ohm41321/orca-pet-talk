@@ -22,9 +22,10 @@ Put everything that is still open into one message, and skip what the user has t
 1. The pet's **name**, and the **language** it speaks.
 2. Its **system prompt**: who it is, how it talks, what it calls itself and the user, how often it wants to speak. They can paste
    one, or describe the pet in a few words and you write it. No wish? Offer the examples: `mochi` (English) or `khanom` (Thai).
-3. Whether it may **start a chat by itself** now and then: never, or up to 1, 3 or 5 times a day. Say that this asks Claude or
-   Codex in the background and counts towards their plan, with the folder names of their recent projects in it
-   ([what exactly](README.md#a-chat-now-and-then)). No wish? Never. The menu can change it at any time.
+3. Whether it may **start a chat by itself** now and then: never, or up to 1, 3 or 5 times a day. Say that this needs
+   Claude Code, which is asked in the background, and that it counts towards their plan and sends the folder names of their recent
+   projects ([what exactly](README.md#a-chat-now-and-then)). The same goes for "Talk to <name>" in the menu, which is always there
+   but asks nothing until they use it. No wish? Never. The menu can change it at any time.
 4. Their **OK** for what the installer changes: an app in their home folder, the command `<id>-say` in `~/.local/bin`, a rules file
    `~/.claude/<id>-pet.md` with one import line in `~/.claude/CLAUDE.md`, and a marked block in `~/.codex/AGENTS.md`. Orca is not
    changed, and `node uninstall.js` takes all of it out.

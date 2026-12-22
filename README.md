@@ -13,7 +13,7 @@ about the work, and you can answer right in it.
 
 The words come from the agent that is already working for you: Claude Code and Codex learn to think as your pet and call
 `mochi-say '...'` when it has something to say. Orca is not modified. No extra model is called and nothing else leaves your
-machine, unless you let the pet [start a chat by itself](#a-chat-now-and-then).
+machine, unless you [talk to the pet or let it start a chat](#a-chat-now-and-then).
 
 **Are you an agent, asked to set this up? Follow [SETUP.md](https://raw.githubusercontent.com/ohm41321/orca-pet-talk/main/SETUP.md).**
 
@@ -78,11 +78,12 @@ Choose in the menu how often the pet starts a chat by itself: never, or up to 1,
 - Answer in the bubble and it answers back. It remembers the chat until you close the bubble, and nothing after that.
 - It has no tools: it cannot see your screen, files or chats, and cannot do any work.
 
-For each line the app asks Claude Code or, where that does not answer, Codex in the background, **with the account you are logged in
-with, so it counts towards your plan**. API keys in the environment are not used. No chat appears in Orca and no session is saved.
-What is sent: the pet's system prompt, the time, this chat, the last few openers, and for the projects of the last twelve hours
-their folder names, how many replies were finished or failed, and when. Claude is asked for its Sonnet model and gets less than a
-thousand tokens a line; Codex adds instructions of its own, about 18,000 tokens when we looked.
+This part needs Claude Code; everything else also works with Codex alone. For each line of such a chat, whoever began it, the app
+asks Claude in the background, **with the account you are logged in with, so it counts towards your plan**: its Sonnet model, less
+than a thousand tokens a line. API keys in the environment are not used. No chat appears in Orca and no session is saved. What is
+sent: the pet's system prompt, the time, this chat, the last few openers, and for the projects of the last twelve hours their
+folder names, how many replies were finished or failed, and when. If Claude does not answer, the pet tries again an hour later, at
+most three times a day.
 
 `"chatsPerDay": 3` in a `character.json` switches it on for that pet from the start. The menu wins over it.
 

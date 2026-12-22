@@ -31,7 +31,7 @@ import { Workday } from '../core/workday.js';
  * - `bubble.bounds`: null until it is drawn and on the screen.
  * - `bubble.isBusy`: the keyboard is in the field, or there is something written in it.
  * - `owner.isHere`: someone can see and hear the pet. `isActive`: they are at the desk right now.
- * - `mind.ask`: the pet thinks for itself. Null when there is no agent that could do it.
+ * - `mind.ask`: the pet thinks for itself. Null when it has nothing to think with.
  * @typedef {{
  *   pet: { onScreen(): Place|null },
  *   chat: { idOfSession(session: string): string|null, send(text: string, chat: string, labels: Labels): Promise<Outcome> },
@@ -53,8 +53,9 @@ import { Workday } from '../core/workday.js';
  */
 
 /** - `chat` is where an answer goes, null when it cannot be given here. The pet's own chat has no id: it is `OWN_CHAT`.
- * - `opensField`: as soon as it is on the screen, the owner can write.
- * @typedef {{ speech: Speech, chat: string|null, leftMs: number, answer: Answer, opensField: boolean }} Speaking */
+ * - `opensFieldUntil`: on the screen before then, it lets the owner write at once. Later that would take the keyboard from
+ *   whatever they are doing by then.
+ * @typedef {{ speech: Speech, chat: string|null, leftMs: number, answer: Answer, opensFieldUntil: number }} Speaking */
 
 const OWN_CHAT = '';
 
@@ -66,6 +67,7 @@ const MICROPHONE_LOOK_MS = 5_000;
 /** A quick reply in a chat the owner is watching is not worth a voice. */
 const LONG_TURN_MS = 60_000;
 const CHAT_LOOK_MS = 10_000;
+const OPENS_FIELD_MS = 5_000;
 const CHAT_CHOICES = [0, 1, 3, 5];
 /** Openers and topics that are not to come again soon. */
 const NOT_AGAIN = 5;
@@ -232,8 +234,8 @@ export class PetTalk {
     bubble.show();
     // On a busy computer the page can take seconds to draw its first line.
     if (!bubble.bounds) return;
-    if (speaking.opensField) {
-      speaking.opensField = false;
+    if (this.#parts.clock.now() < speaking.opensFieldUntil && speaking.answer === 'closed') {
+      speaking.opensFieldUntil = -Infinity;
       this.#setAnswer(speaking, 'writing');
     }
     // The bubble waits for a pointer moving over it and for an answer being written, but not for a field left empty.
@@ -257,7 +259,7 @@ export class PetTalk {
 
   /** @param {Speech} speech @param {string|null} chat */
   #say(speech, chat, leftMs = secondsOf(speech) * 1000) {
-    this.#speaking = { speech, chat, leftMs, answer: 'closed', opensField: false };
+    this.#speaking = { speech, chat, leftMs, answer: 'closed', opensFieldUntil: -Infinity };
     this.#parts.bubble.say(speech, chat !== null);
     return this.#speaking;
   }
@@ -338,7 +340,7 @@ export class PetTalk {
     if (this.#isThinkingOfChat || !this.#chatsPerDay || !isIdle() || !owner.isActive()) return;
     if (!chatTimes.isDue(now, this.#chatsPerDay) || !pet.onScreen() || (await owner.isInCall())) return;
     // Asking about the microphone took a moment.
-    if (isIdle()) await this.#thinkOfChat();
+    if (isIdle() && this.#chatsPerDay) await this.#thinkOfChat();
   }
 
   /** @returns {Promise<string|null>} why there is none */
@@ -359,7 +361,7 @@ export class PetTalk {
     this.#lastTopics = [topic, ...this.#lastTopics].slice(0, NOT_AGAIN);
     this.#lately = [thought.text, ...this.#lately].slice(0, NOT_AGAIN);
     // Work may have begun meanwhile, or the owner may be writing. Then the line waits its turn.
-    this.hear(this.#ownLine(thought));
+    if (this.#chatsPerDay) this.hear(this.#ownLine(thought));
     return null;
   }
 
@@ -383,17 +385,18 @@ export class PetTalk {
   /** The owner wants to talk. */
   #listen() {
     const speaking = this.#speaking;
+    const opensFieldUntil = this.#parts.clock.now() + OPENS_FIELD_MS;
     // An answer is being written, or on its way.
     if (speaking && speaking.answer !== 'closed') return;
-    if (speaking?.speech.source === 'own') return void (speaking.opensField = true);
+    if (speaking?.speech.source === 'own') return void (speaking.opensFieldUntil = opensFieldUntil);
     if (speaking) this.#queue.putBack(speaking.speech);
-    this.#say(this.#ownLine({ mood: 'curious', text: this.#persona.lines.listening }), OWN_CHAT).opensField = true;
+    this.#say(this.#ownLine({ mood: 'curious', text: this.#persona.lines.listening }), OWN_CHAT).opensFieldUntil = opensFieldUntil;
   }
 
   /** @param {string} prompt @returns {Promise<{ mood: Mood|null, text: string } | { why: string }>} */
   async #think(prompt) {
     const answer = await this.#parts.mind.ask(prompt).catch((error) => ({ kind: /** @type {const} */ ('failed'), why: String(error) }));
-    if (!answer) return { why: this.#labels.noAgent };
+    if (!answer) return { why: this.#labels.noClaude };
     if (answer.kind === 'failed') return { why: answer.why };
     return readThought(answer.text) ?? { why: this.#labels.unknown };
   }
@@ -467,9 +470,10 @@ export class PetTalk {
     const wasOff = this.#chatsPerDay === 0;
     settings.chatsPerDay = times;
     tray.refresh();
+    if (!times) this.#queue.dropOpeners();
     if (!times || !wasOff || settings.quiet) return;
     const why = await this.#thinkOfChat();
-    if (why === null || settings.quiet) return;
+    if (why === null || settings.quiet || !this.#chatsPerDay) return;
     this.#queue.add({ ...this.#ownLine({ text: this.#speechless(why), mood: 'worried' }, 'agent'), stays: true });
   }
 

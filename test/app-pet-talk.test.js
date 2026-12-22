@@ -152,7 +152,7 @@ async function desk({ hasVoice = true, chatsPerDay = 0 } = {}) {
     world.think({ kind: 'said', text });
     await wait(0.5);
   };
-  return { pet, thinks, world, settings, loginItem, gear, agentSays, stops, asks, ownerWrites, wait, choose };
+  return { pet, parts, thinks, world, settings, loginItem, gear, agentSays, stops, asks, ownerWrites, wait, choose };
 }
 
 const question = lines.question.replace('{question}', 'Blue or red?');
@@ -690,12 +690,12 @@ test('never means never, until it is chosen in the menu', async () => {
   assert.equal(world.thoughts.length, 1);
 });
 
-test('switched on where no agent can think, the pet says why; later it keeps that to itself', async () => {
+test('switched on where the pet cannot think, the pet says why; later it keeps that to itself', async () => {
   const { pet, world, wait, choose } = await desk();
   choose('Up to 3 a day');
   world.think(null);
   await wait(1);
-  assert.equal(world.shown, lines.speechless.replace('{reason}', labels.noAgent));
+  assert.equal(world.shown, lines.speechless.replace('{reason}', labels.noClaude));
   pet.close();
   await wait(50 * MINUTE);
   assert.equal(world.thoughts.length, 1);
@@ -704,6 +704,56 @@ test('switched on where no agent can think, the pet says why; later it keeps tha
   world.think({ kind: 'failed', why: 'usage limit' });
   await wait(1);
   assert.equal(world.shown, null);
+});
+
+test('never also stops a chat that is on its way', async () => {
+  const { world, wait, choose, thinks, agentSays, pet, parts } = await desk({ chatsPerDay: 3 });
+  /** @type {(isInCall: boolean) => void} */
+  let tell = () => {};
+  parts.owner.isInCall = () => new Promise((answer) => (tell = answer));
+  await wait(16 * MINUTE);
+  choose('Never');
+  tell(false);
+  await wait(1);
+  assert.equal(world.thoughts.length, 0, 'chosen while the microphone was looked at');
+
+  parts.owner.isInCall = async () => false;
+  choose('Up to 3 a day');
+  assert.equal(world.thoughts.length, 1);
+  choose('Never');
+  await thinks('happy: Tea?');
+  await wait(1);
+  assert.equal(world.shown, null, 'chosen while the pet was thinking');
+
+  choose('Up to 3 a day');
+  agentSays('Look here!', { stays: true });
+  await wait(1);
+  await thinks('happy: Coffee?');
+  assert.equal(world.shown, 'Look here!');
+  choose('Never');
+  pet.close();
+  await wait(1);
+  assert.equal(world.shown, null, 'chosen while the line was waiting');
+
+  choose('Up to 3 a day');
+  choose('Never');
+  world.think(null);
+  await wait(1);
+  assert.equal(world.shown, null, 'and nobody asks any more why there is none');
+});
+
+test('the field opens only right after the owner asked for it', async () => {
+  const { world, wait, choose } = await desk();
+  world.place = null;
+  choose('Talk to Mochi');
+  await wait(MINUTE);
+  world.place = PLACE;
+  await wait(1);
+  assert.equal(world.shown, lines.listening);
+  assert.equal(world.answer.answer, 'closed', 'by now the owner is typing somewhere else');
+  choose('Talk to Mochi');
+  await wait(1);
+  assert.equal(world.answer.answer, 'writing');
 });
 
 test('the owner and the pet talk', async () => {

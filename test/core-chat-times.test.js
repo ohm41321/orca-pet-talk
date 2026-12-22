@@ -67,7 +67,18 @@ test('one that failed does not count, and is tried again an hour later', () => {
   assert.equal(saved.chatDay?.count, 0);
 });
 
+test('a day on which nothing works is given up after three tries', () => {
+  const { times } = plan(0);
+  const tries = (/** @type {number} */ from, /** @type {number} */ to) => {
+    let count = 0;
+    for (let now = from; now < to; now += MINUTE) if (times.isDue(now, 3)) times.failed(now), count++;
+    return count;
+  };
+  assert.equal(tries(at(9), at(23)), 3);
+  assert.equal(tries(at(9, 0, 23), at(23, 0, 23)), 3, 'the next day is a new one');
+});
+
 test('a clock that was wrong does not silence the pet', () => {
-  const { times } = plan(0, { chatDay: { day: '2026-12-22', count: 0, nextAt: at(9, 0, 30) } });
+  const { times } = plan(0, { chatDay: { day: '2026-12-22', count: 0, failures: 0, nextAt: at(9, 0, 30) } });
   assert.equal(chatsOf(times, 1).length, 1);
 });

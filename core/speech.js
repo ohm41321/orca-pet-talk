@@ -173,6 +173,11 @@ export class SpeechQueue {
     this.#waiting.push({ ...shown, isBack: true });
   }
 
+  /** The pet is not to start chats any more. One that the owner has seen already may come back. */
+  dropOpeners() {
+    this.#waiting = this.#waiting.filter((speech) => speech.source !== 'own' || speech.isBack);
+  }
+
   /** @param {Speech} speech */
   #agentJustSpoke(speech) {
     return [...this.#lastAgentLine].some(([folder, at]) => speech.at - at < QUIET_AFTER_AGENT_MS && sameWork(folder, speech.cwd));

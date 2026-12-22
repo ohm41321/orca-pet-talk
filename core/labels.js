@@ -4,7 +4,7 @@
 
 /** `{name}` in `talk` is the pet's, `{times}` in `chatsUpTo` a number.
  * @typedef {{ talk: string, chats: string, chatsOff: string, chatsUpTo: string, voice: string, rest: string, test: string, login: string, quit: string, settings: string, answer: string,
- *    answerInChat: string, close: string, send: string, field: string, noReply: string, noAgent: string, unknown: string,
+ *    answerInChat: string, close: string, send: string, field: string, noReply: string, noClaude: string, unknown: string,
  *    moods: Record<Mood, string> }} Labels */
 
 /** @type {{ en: Labels, th: Labels }} */
@@ -26,7 +26,7 @@ export const LABELS = {
     send: 'Send',
     field: 'Reply…',
     noReply: 'Orca does not respond',
-    noAgent: 'neither Claude Code nor Codex was found',
+    noClaude: 'Claude Code was not found',
     unknown: 'unknown reason',
     moods: { happy: 'happy', sulky: 'sulky', shocked: 'shocked', thinking: 'thinking', worried: 'worried', curious: 'curious' },
   },
@@ -47,7 +47,7 @@ export const LABELS = {
     send: 'ส่ง',
     field: 'พิมพ์ตอบ…',
     noReply: 'Orca ไม่ตอบ',
-    noAgent: 'ไม่พบทั้ง Claude Code และ Codex',
+    noClaude: 'ไม่พบ Claude Code ในเครื่องนี้',
     unknown: 'ไม่ทราบสาเหตุ',
     moods: { happy: 'ดีใจ', sulky: 'งอน', shocked: 'ตกใจ', thinking: 'กำลังคิด', worried: 'กังวล', curious: 'สงสัย' },
   },

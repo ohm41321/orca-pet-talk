@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { ChatTimes } from '../core/chat-times.js';
 import { systemPrompt } from '../core/mind.js';
 import { labelsOf } from '../core/persona.js';
-import { AgentCli } from '../system/agent-cli.js';
+import { ClaudeCli } from '../system/claude-cli.js';
 import { Listener } from '../system/listener.js';
 import { isMicrophoneOn } from '../system/microphone.js';
 import { OrcaChat } from '../system/orca-chat.js';
@@ -47,7 +47,7 @@ export function createParts({ persona, manner, voiceFolder, petTalk }) {
       remembered: { get: () => settings.petPosition, set: (position) => (settings.petPosition = position) },
     }),
     chat: new OrcaChat({ running: () => windows.running() }),
-    mind: new AgentCli({ folder: join(app.getPath('userData'), 'mind'), system: systemPrompt(persona, manner) }),
+    mind: new ClaudeCli({ folder: join(app.getPath('userData'), 'mind'), system: systemPrompt(persona, manner) }),
     listener: new Listener({
       petId: persona.id,
       heard: (speech) => petTalk.hear(speech),

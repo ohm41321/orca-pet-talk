@@ -86,12 +86,12 @@ function read(file) {
   } catch {}
   const { petPosition: position, chatsPerDay, chatDay } = saved ?? {};
   const isPoint = Number.isFinite(position?.x) && Number.isFinite(position?.y);
-  const isDay = typeof chatDay?.day === 'string' && Number.isFinite(chatDay.count) && Number.isFinite(chatDay.nextAt);
+  const isDay = typeof chatDay?.day === 'string' && [chatDay.count, chatDay.failures, chatDay.nextAt].every(Number.isFinite);
   return {
     quiet: saved?.quiet === true,
     aloud: saved?.aloud === true,
     chatsPerDay: Number.isInteger(chatsPerDay) && chatsPerDay >= 0 && chatsPerDay <= MOST_CHATS ? /** @type {number} */ (chatsPerDay) : null,
-    chatDay: isDay ? /** @type {ChatDay} */ ({ day: chatDay.day, count: chatDay.count, nextAt: chatDay.nextAt }) : null,
+    chatDay: isDay ? /** @type {ChatDay} */ ({ day: chatDay.day, count: chatDay.count, failures: chatDay.failures, nextAt: chatDay.nextAt }) : null,
     petPosition: isPoint ? /** @type {Point} */ ({ x: position.x, y: position.y }) : null,
   };
 }

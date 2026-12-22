@@ -6,7 +6,7 @@ tests, `npm run check` type-checks. The app runs in Electron; Orca itself is nev
 | Folder | What | May import |
 | --- | --- | --- |
 | `core/` | What the pet says and when. Pure functions and small classes; no Electron, no files except `project.js` | `node:` only |
-| `system/` | Orca's window, files and command; the mailbox; session files; the microphone; the quiet question to Claude or Codex | `core/`, `koffi`, `node:` |
+| `system/` | Orca's window, files and command; the mailbox; session files; the microphone; the quiet question to Claude | `core/`, `koffi`, `node:` |
 | `app/` | Electron: the bubble, the gear, the tray, the voice, and `pet-talk.js`, which ties it all together | everything |
 | `bin/` | The `<id>-say` command agents call | `node:` only |
 | `setup/` with `install.js` `uninstall.js` `make-voice.js` | Installing and removing, run with plain Node and not part of the installed app. A new runtime dependency has to be named in `setup/build.js` | `core/`, `system/paths.js`, `node:`, `@electron/packager` |
@@ -111,9 +111,9 @@ new OrcaChat({ running: () => { pid, exe }|null })
   .idOfSession(session) -> string|null
   .send(text, chat, labels) -> Promise<{ kind: 'sent' } | { kind: 'blocked' } | { kind: 'refused', why: string } | { kind: 'unsure' }>
 
-// system/agent-cli.js
-new AgentCli({ folder, system, findPath })
-  .ask(prompt) -> Promise<{ kind: 'said', text: string } | { kind: 'failed', why: string } | null>   // null: no agent there
+// system/claude-cli.js
+new ClaudeCli({ folder, system, findPath })
+  .ask(prompt) -> Promise<{ kind: 'said', text: string } | { kind: 'failed', why: string } | null>   // null: Claude Code is not installed
 
 // system/listener.js
 new Listener({ petId, heard(speech), happened(happening) }).start() / .stop()
@@ -149,13 +149,16 @@ a heading in it would otherwise take in the rules after it.
 A line with the source `own` was thought up by the pet and not by an agent at work. Its answer goes to `mind.ask` and not to a chat
 in Orca. Choices worth knowing:
 
-- **Claude Code or Codex as a command**, not a chat in Orca and not an API: the owner has logged in already, and nothing shows up in
-  their list of chats. `--no-session-persistence` and `--ephemeral` also keep the listener from taking the pet's own thinking for
-  an agent that has finished.
-- **Nothing of the owner's setup is loaded**: their CLAUDE.md tells agents to speak through the pet, and hooks are for work. For
-  Claude that is `--safe-mode`; an older version that does not know it answers with an error, and Codex is asked instead.
+- **Claude Code as a command**, not a chat in Orca and not an API: the owner has logged in already, and nothing shows up in their
+  list of chats. `--no-session-persistence` also keeps the listener from taking the pet's own thinking for an agent that has
+  finished.
+- **No tools, and nothing of the owner's setup**: their CLAUDE.md tells agents to speak through the pet, and hooks are for work.
+  `--tools ""` and `--safe-mode` see to that. An older version that does not know them answers with an error.
+- **Not Codex.** With every switch we found, `codex exec` 0.179 could still edit files, start agents and use the owner's ChatGPT
+  connectors, and it always read `~/.codex/AGENTS.md`. A line about tea is not worth that.
+- **Failures are counted**, three a day at most: one that came to nothing can have used some of the plan all the same.
 - **What was typed never reaches a command line.** Prompts go through standard input and the system prompt through a file, because
-  on Windows an agent can be a `.cmd` file.
+  on Windows Claude can be a `.cmd` file.
 - **Two silences.** A chat the owner began, or switched on just now, says why it failed. One the pet wanted to start does not.
 
 ## Installed files

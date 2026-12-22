@@ -207,6 +207,16 @@ test("the pet's own chat stays, and leaves what agents said alone", () => {
   assert.deepEqual(drain(queue, now + HOUR), ['Coffee?', 'Which one?'], 'one chat at a time, and an unknown session is not the same session');
 });
 
+test('no more chats: one that was not seen yet is dropped, one that was seen is not', () => {
+  const own = (/** @type {string} */ text) => createSpeech({ text, cwd: '/b', source: 'own', at: now });
+  const queue = queueOf(said('Which one?', { stays: true }), own('Tea?'));
+  queue.dropOpeners();
+  assert.deepEqual(drain(queue, now), ['Which one?']);
+  queue.putBack(own('Coffee?'));
+  queue.dropOpeners();
+  assert.deepEqual(drain(queue, now), ['Coffee?']);
+});
+
 test('expired lines do not push out a new one', () => {
   const queue = queueOf(said('1'), said('2'), said('3'));
   queue.add(done('new', '/a', now + HOUR));
