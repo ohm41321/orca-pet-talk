@@ -46,6 +46,9 @@ LABELS = { en: Labels, th: Labels }
 readPersona(json: string) -> Persona          // throws PersonaError; the message names the field
 labelsOf(persona) -> Labels;  recordings(persona) -> { file: string, text: string }[];  fill(line, { slot: value })
 
+// core/lines.js             the lines a character leaves out; {name} is filled in by readPersona
+LINES = { en: Lines, th: Lines }
+
 // core/project.js
 projectOf(folder, home = os.homedir()) -> Project
 
@@ -116,6 +119,14 @@ the app never reads half a file.
 The app touches `alive` in the same folder every 30 seconds, with its process number inside. No folder, or an `alive` older than
 five minutes, means the app is closed: the command says so and exits 0. The installer uses the number to end an app whose folder
 was deleted while it ran.
+
+## What the agents are told
+
+`agent/rules.md` with the character's `persona.md`, its system prompt, as the last part. The rules before it say what the prompt may
+change and what always holds, and that it is about the bubble only. The prompt goes in unread and unchanged, so it has to come last:
+a heading in it would otherwise take in the rules after it.
+
+`SETUP.md` is for the agent of somebody who has only the link. Its examples are checked by `test/setup-install.test.js`.
 
 ## Installed files
 

@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { readPersona } from '../core/persona.js';
 import { installPet } from '../setup/installing.js';
 import { appOf, commands, programOf, resourcesOf, settings } from '../setup/places.js';
 import { findPets } from '../setup/pets.js';
@@ -85,7 +86,7 @@ test('a pet is installed, installed again and taken out', async (t) => {
   assert.equal(fs.existsSync(`${say}.cmd`), process.platform === 'win32');
   assert.deepEqual(fs.readFileSync(at('.claude', 'CLAUDE.md')), Buffer.concat([CLAUDE, Buffer.from(`\n@${pet.id}-pet.md\n`)]));
   const rules = fs.readFileSync(at('.claude', `${pet.id}-pet.md`), 'utf8');
-  assert.match(rules, /^# Mochi, the pet in Orca\n[^]*\n- \*\*Voice:\*\* calm\.\n- \*\*Honest:/);
+  assert.match(rules, /^# Mochi, the pet in Orca\n[^]*\n- \*\*Honest, always:[^]*\n\n- \*\*Voice:\*\* calm\.\n$/);
   assert.doesNotMatch(rules, /\{\w+\}/);
   const agents = fs.readFileSync(at('.codex', 'AGENTS.md'));
   assert.deepEqual(agents.subarray(0, AGENTS.length), AGENTS);
@@ -168,7 +169,41 @@ test('a mistake in the character is named', async (t) => {
   const folder = character(at('a'), { id: 'Bad Id', name: 'Mochi' });
   fs.rmSync(path.join(folder, 'persona.md'));
   await assert.rejects(install(folder), { name: 'SetupError', message: /character\.json: id: [^]*persona\.md: missing/ });
-  await assert.rejects(install('nobody'), { name: 'SetupError', message: /No such character: nobody\. Included: .*mochi/ });
+  await assert.rejects(install('nobody'), { name: 'SetupError', message: /No such character: nobody\. There are: .*mochi/ });
+});
+
+test('a pet of your own is found by its name in pets/, and three fields and a system prompt are all it needs', async (t) => {
+  const { at } = homeWithAgents(t);
+  const id = newId();
+  const folder = path.join(project, 'pets', id);
+  const shelf = path.dirname(folder);
+  const hadShelf = fs.existsSync(shelf);
+  t.after(() => fs.rmSync(hadShelf ? folder : shelf, { recursive: true, force: true }));
+  const prompt = '# Poko\n\nYou are a lighthouse keeper.\n\n## Never\n\nCall it `{command}`.\n';
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(path.join(folder, 'character.json'), JSON.stringify({ id, name: 'Poko', language: 'en' }));
+  fs.writeFileSync(path.join(folder, 'persona.md'), prompt);
+
+  await install(id);
+  assert.deepEqual(findPets(), [id]);
+  assert.ok(fs.readFileSync(at('.claude', `${id}-pet.md`), 'utf8').endsWith(`\n\n${prompt}`), 'word for word');
+  assert.ok(fs.readFileSync(at('.codex', 'AGENTS.md'), 'utf8').includes(prompt.trimEnd().replaceAll('\n', '\r\n')));
+
+  // A change to the prompt arrives with the next run.
+  fs.writeFileSync(path.join(folder, 'persona.md'), 'You are a cat now.\n');
+  await install(id);
+  for (const file of [at('.claude', `${id}-pet.md`), at('.codex', 'AGENTS.md')]) {
+    assert.ok(fs.readFileSync(file, 'utf8').includes('You are a cat now.'));
+    assert.ok(!fs.readFileSync(file, 'utf8').includes('lighthouse'));
+  }
+});
+
+test('the characters in the guides can be used as they are written', () => {
+  for (const guide of ['SETUP.md', 'README.md', 'README.th.md']) {
+    const examples = [...fs.readFileSync(path.join(project, guide), 'utf8').matchAll(/```json\r?\n(\{ "id"[^]*?)```/g)];
+    assert.ok(examples.length, guide);
+    for (const [, json] of examples) readPersona(json);
+  }
 });
 
 test('a pet whose app is in the Trash can still be taken out', async (t) => {
@@ -315,6 +350,16 @@ test('only the program at exactly this path is ended', async (t) => {
   assert.deepEqual(running(programOf(other)), [children[1].pid]);
   await stop(other, { answersQuit: false });
   assert.deepEqual(running(programOf(other)), []);
+});
+
+test('a sandbox that hides the running programs is named, not a stack trace', { skip: !isMac }, async (t) => {
+  const { at } = homeWithAgents(t);
+  const pet = { id: newId(), name: 'Mochi' };
+  await install(character(at('a'), pet));
+  const sandboxed = ['-p', '(version 1)(allow default)', process.execPath, path.join(project, 'uninstall.js'), pet.id];
+  const { status, stderr } = spawnSync('/usr/bin/sandbox-exec', sandboxed, { encoding: 'utf8' });
+  assert.equal(status, 1);
+  assert.match(stderr, /^Left to do:\n {2}Not allowed to see which programs are running\. Run this outside the sandbox\.\n$/);
 });
 
 test('the scripts explain themselves', () => {

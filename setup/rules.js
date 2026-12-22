@@ -12,12 +12,12 @@ const agents = () => path.join(codex(), 'AGENTS.md');
 
 /**
  * In one pass, so that braces inside the character's own text stay as they are.
- * @param {string} template @param {{ name: string, command: string, persona: string }} values
+ * @param {string} template @param {{ name: string, command: string, persona: string, powershell?: string }} values
  */
 export function fillRules(template, values) {
   return template
     .replace(/\r\n/g, '\n')
-    .replace(/\{(name|command|persona)\}/g, (_, slot) => values[/** @type {keyof typeof values} */ (slot)].replace(/\r\n/g, '\n').trimEnd());
+    .replace(/\{(name|command|persona|powershell)\}/g, (_, slot) => (values[/** @type {keyof typeof values} */ (slot)] ?? '').replace(/\r\n/g, '\n').trimEnd());
 }
 
 /** `file` is a file this project wrote, not one of the owner's with a similar name. @param {string} file @param {string} id */
@@ -62,6 +62,6 @@ export function edits(pet, others) {
 
 /** What the agents cannot guess about PowerShell. @param {string} powershell how the command is written there */
 export function windowsRule(powershell) {
-  return `- In PowerShell the command is \`${powershell} '...'\`. Keep the text there on one line and without \`"\`, \`&\`, \`|\`, \`<\`,\n`
-    + '  `>` and `%`: it goes through cmd, which would take what follows for a command of its own.\n';
+  return `\n- **PowerShell:** there the command is \`${powershell} '...'\`. Keep the text there on one line and without \`"\`, \`&\`, \`|\`, \`<\`,\n`
+    + '  `>` and `%`: it goes through cmd, which would take what follows for a command of its own.';
 }

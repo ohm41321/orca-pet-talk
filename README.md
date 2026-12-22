@@ -14,12 +14,27 @@ about the work, and you can answer right in it.
 The words come from the agent that is already working for you: Claude Code and Codex learn to think as your pet and call
 `mochi-say '...'` when it has something to say. No extra model is called, nothing leaves your machine, and Orca is not modified.
 
+**Are you an agent, asked to set this up? Follow [SETUP.md](https://raw.githubusercontent.com/ohm41321/orca-pet-talk/main/SETUP.md).**
+
 *An unofficial companion. Not made by or affiliated with Orca's makers.*
 
 ## Install
 
 You need [Orca](https://github.com/stablyai/orca) with its pet switched on (Settings → Experimental) and
 [Node.js](https://nodejs.org) 22.13 or newer.
+
+### Let your agent do it
+
+Paste this into a Claude Code or Codex chat on the computer Orca runs on:
+
+```text
+Set up my Orca pet with https://github.com/ohm41321/orca-pet-talk and follow its SETUP.md.
+My pet: <its name, the language it speaks, and its system prompt, or a few words about what it is like>
+```
+
+Leave the second line out and the agent asks you. It tells you what it is going to change before it does.
+
+### Or do it yourself
 
 ```sh
 git clone https://github.com/ohm41321/orca-pet-talk.git
@@ -52,13 +67,33 @@ If the command is not found, `~/.local/bin` is not on your `PATH`; the installer
 - **One menu.** Point at the pet and click the gear at its feet, or use the cat in the menu bar or system tray: a test line, a
   break, open at login, and the voice if you have added one.
 
-## Your own character
+## Your own pet, with your own system prompt
 
-Copy `characters/mochi` anywhere, change it, and run `node install.js path/to/your-pet`.
+Make a folder in `pets/` with two files. Git ignores it, so an update leaves your pet alone.
 
-- `character.json`: `id` (names the command, `<id>-say`), `name`, `language` of the menu (`en` or `th`), and what the pet says
-  without an agent. Words in `{braces}` are filled in. The installer names every mistake.
-- `persona.md`: how the pet talks and thinks. It becomes part of the rules in `agent/rules.md`, which every character shares.
+`pets/poko/character.json` says what it is called. `id` names the command, here `poko-say`; `language` is that of the menu, `en` or `th`:
+
+```json
+{ "id": "poko", "name": "Poko", "language": "en" }
+```
+
+`pets/poko/persona.md` is its **system prompt**. Write whatever you like:
+
+```md
+Poko is an old lighthouse keeper who has seen every storm. Speaks English, calls me "captain", dry humour, never in a hurry.
+Compares bugs to weather. Speaks once at the end of a task, and earlier only when something is about to go wrong.
+```
+
+Then run `node install.js poko`, now and after every change. New chats know the change; open ones keep the old character.
+
+Your prompt goes to the agents word for word, after the rules every pet shares ([agent/rules.md](agent/rules.md)). It wins over them on
+language, length, mood and how often the pet speaks. A few rules stay whatever it says: no success before it was checked, no
+secrets in the bubble. It holds for the bubble only, so your agent's work and its replies do not turn into a lighthouse keeper's.
+Every chat reads it, so a few sentences are better than a few pages.
+
+Some lines come from the app and not from an agent: "done", "a question for you", the reminders. The prompt does not change them. Add
+`lines` to `character.json` for your own, as in `characters/mochi`; words in `{braces}` are filled in. The installer names every
+mistake.
 
 The picture is Orca's: choose or import a pet there. This project comes with no pet picture, no voice and no voice model. Bring
 your own, and only ones you may use.

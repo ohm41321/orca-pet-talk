@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { LABELS } from '../core/labels.js';
+import { LINES } from '../core/lines.js';
 import { PersonaError, fill, labelsOf, readPersona, recordings } from '../core/persona.js';
 import { MOODS } from '../core/speech.js';
 
@@ -58,12 +59,11 @@ test('a wrong language is named', () => {
 
 test('a missing field or a wrong type is named', () => {
   for (const field of ['id', 'name', 'language', 'lines']) {
-    assert.equal(problem((character) => delete character[field]), `${field}: missing`);
+    if (field !== 'lines') assert.equal(problem((character) => delete character[field]), `${field}: missing`);
     assert.match(problem((character) => (character[field] = 7)) ?? '', new RegExp(`^${field}: must be `));
     assert.match(problem((character) => (character[field] = null)) ?? '', new RegExp(`^${field}: must be `));
   }
   for (const key of Object.keys(mochi.lines)) {
-    assert.equal(problem((character) => delete character.lines[key]), `lines.${key}: missing`);
     assert.match(problem((character) => (character.lines[key] = { a: 1 })) ?? '', new RegExp(`^lines\\.${key}: must be `));
   }
   assert.equal(problem((character) => (character.lines.reminders = [])), 'lines.reminders: at least one line');
@@ -71,6 +71,27 @@ test('a missing field or a wrong type is named', () => {
   assert.match(problem((character) => (character.voice = [])) ?? '', /^voice: must be an object/);
   assert.match(problem((character) => (character.voice.hello = 'Hi')) ?? '', /^voice\.hello: must be a list/);
   for (const text of ['', '{', 'null', '[]', '"mochi"']) assert.match(problemIn(text) ?? '', /^character\.json: /, text);
+});
+
+test('a name and a language are enough: every line that is left out has one to stand in', () => {
+  assert.deepEqual(Object.keys(LINES), Object.keys(LABELS));
+  for (const [language, lines] of Object.entries(LINES)) {
+    const all = readPersona(JSON.stringify({ id: 'poko', name: 'Poko', language }));
+    assert.deepEqual(Object.keys(all.lines), Object.keys(mochi.lines), language);
+    assert.equal(all.lines.finished, lines.finished);
+    assert.equal(all.lines.reminders.length, 4);
+    assert.ok(all.lines.test.includes('Poko') && all.lines.answered.includes('Poko'), 'the name is filled in');
+    assert.doesNotMatch(JSON.stringify(all), /\{name\}/);
+
+    const some = readPersona(JSON.stringify({ id: 'poko', name: 'Poko', language, lines: { sent: 'Off it goes!' } }));
+    assert.deepEqual(some.lines, { ...all.lines, sent: 'Off it goes!' });
+  }
+});
+
+test('a misspelt field is named, because leaving one out is no mistake', () => {
+  assert.match(problem((character) => (character.lines.finishd = 'Done!')) ?? '', /^lines: "finishd" is not one of finished, /);
+  assert.match(problem((character) => (character.line = {})) ?? '', /^character\.json: "line" is not one of id, name, /);
+  assert.match(problemIn(good.replace('"sent"', '"__proto__"')) ?? '', /^lines: "__proto__" is not one of /);
 });
 
 test('a slot that is needed, unknown or out of place is named', () => {

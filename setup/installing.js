@@ -11,6 +11,9 @@ import { appOf, apps, claude, commands, workshop } from './places.js';
 import { start } from './processes.js';
 import { edits, fillRules, isOurRules, rulesFile, windowsRule } from './rules.js';
 
+/** Letters. Every chat reads the whole character before it starts to work. */
+const LONG = 4000;
+
 const template = path.join(import.meta.dirname, '..', 'agent', 'rules.md');
 
 /** @param {{ character: string, starts: boolean, build: typeof import('./build.js').buildApp }} wish */
@@ -22,8 +25,12 @@ export async function installPet({ character, starts, build }) {
   // One pet at a time: two would both answer to every chat.
   const others = findPets().filter((each) => each !== id);
   const { command, powershell, typed } = commandOf(id);
-  const rules = fillRules(fs.readFileSync(template, 'utf8'), { name, command, persona: manner })
-    + (process.platform === 'win32' ? windowsRule(powershell) : '');
+  const rules = fillRules(fs.readFileSync(template, 'utf8'), {
+    name,
+    command,
+    persona: manner,
+    powershell: process.platform === 'win32' ? windowsRule(powershell) : '',
+  });
   const changes = edits({ id, rules }, others);
   checkTargets(id, app, changes);
 
@@ -57,6 +64,8 @@ export async function installPet({ character, starts, build }) {
 
   console.log(`Installed: ${app}`);
   console.log(`Try it:    ${typed} "Hello"`);
+  console.log(`Character: ${path.join(folder, 'persona.md')}  (after a change run this again)`);
+  if (manner.length > LONG) console.log(`It has ${manner.length} letters, and every chat reads all of them. Shorter is better.`);
   if (!changes.length) {
     console.log('There is no ~/.claude and no ~/.codex yet, so no agent knows about it. Run this again when one is installed.');
     return;

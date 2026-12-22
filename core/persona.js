@@ -1,12 +1,14 @@
 // Who the pet is: a character folder's `character.json`.
 
 import { LABELS } from './labels.js';
-import { graphemes } from './text.js';
+import { LINES } from './lines.js';
+import { fill, graphemes } from './text.js';
 
 export { fill } from './text.js';
 
 /**
- * What the pet says without an agent. `{project}`, `{question}`, `{reason}` and `{line}` are filled in.
+ * What the pet says without an agent. A character may leave out any of them and gets the one from lines.js. `{project}`,
+ * `{question}`, `{reason}` and `{line}` are filled in.
  * - `somewhere` stands in for `{project}` when the folder has no useful name.
  * - `reminders` are for a question nobody answered, one after the other.
  * - `answered` follows an answer typed in the bubble, so that the agent knows which line it answers.
@@ -47,8 +49,12 @@ export function readPersona(json) {
   const language = string(raw.language, 'language');
   if (!isLanguage(language)) throw new PersonaError(`language: one of ${Object.keys(LABELS).sort().join(', ')}`);
 
-  const lines = object(raw.lines, 'lines');
-  /** @param {string} key @param {string[]} [slots] @param {string} [needed] */
+  const given = raw.lines === undefined ? {} : object(raw.lines, 'lines');
+  // A line that is left out is not missed, so a misspelt one has to be named here.
+  onlyKnown(raw, ['id', 'name', 'language', 'lines', 'voice'], 'character.json');
+  onlyKnown(given, Object.keys(LINES[language]), 'lines');
+  const lines = { ...linesFor(name, language), ...given };
+  /** @param {keyof Lines} key @param {string[]} [slots] @param {string} [needed] */
   const line = (key, slots, needed) => spoken(lines[key], `lines.${key}`, slots, needed);
 
   /** @type {Persona} */
@@ -81,6 +87,20 @@ export function readPersona(json) {
     }
   }
   return persona;
+}
+
+/** @param {string} name @param {keyof typeof LINES} language @returns {Lines} */
+function linesFor(name, language) {
+  const { reminders, ...others } = LINES[language];
+  const named = Object.entries(others).map(([key, text]) => [key, fill(text, { name })]);
+  return { ...Object.fromEntries(named), reminders };
+}
+
+/** @param {Record<string, unknown>} given @param {string[]} known @param {string} field */
+function onlyKnown(given, known, field) {
+  for (const key of Object.keys(given)) {
+    if (!known.includes(key)) throw new PersonaError(`${field}: ${JSON.stringify(key)} is not one of ${known.join(', ')}`);
+  }
 }
 
 /** @param {Persona} persona */

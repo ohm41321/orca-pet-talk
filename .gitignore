@@ -1,4 +1,6 @@
 node_modules/
+# Everyone's own pets.
+pets/
 pictures/
 .DS_Store
 # Voices and voice models belong to their makers.

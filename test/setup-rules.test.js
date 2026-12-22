@@ -6,7 +6,7 @@ import { commandOf } from '../setup/commands.js';
 import { desktopEntry } from '../setup/menu.js';
 import { commands } from '../setup/places.js';
 import { startArguments } from '../setup/processes.js';
-import { fillRules, isOurRules } from '../setup/rules.js';
+import { fillRules, isOurRules, windowsRule } from '../setup/rules.js';
 import { newHome } from './setup-home.js';
 
 const template = fs.readFileSync(path.join(import.meta.dirname, '..', 'agent', 'rules.md'), 'utf8');
@@ -21,11 +21,18 @@ test('the real rules leave no slot open and are recognised later', (t) => {
   const { at } = newHome(t);
   const rules = fillRules(template, { name: 'Mochi', command: '~/.local/bin/mochi-say', persona: '- calm' });
   assert.doesNotMatch(rules, /[{}]/);
+  assert.ok(rules.endsWith("\n## Mochi's character\n\n- calm\n"), 'the character comes last, so that a heading in it takes nothing in');
   assert.ok(rules.includes("`~/.local/bin/mochi-say --mood shocked '...'`"));
   fs.writeFileSync(at('mochi-pet.md'), rules);
   assert.ok(isOurRules(at('mochi-pet.md'), 'mochi'));
   assert.ok(!isOurRules(at('mochi-pet.md'), 'khanom'));
   assert.ok(!isOurRules(at('nothing.md'), 'mochi'));
+});
+
+test('what PowerShell needs is told with the other rules, not in the character', () => {
+  const rules = fillRules(template, { name: 'Mochi', command: 'mochi-say', persona: 'Calm.', powershell: windowsRule('mochi-say') });
+  assert.match(rules, /carry on without it\.\n- \*\*PowerShell:\*\* there [^]*of its own\.\n- \*\*Honest, always/);
+  assert.ok(rules.endsWith('\n\nCalm.\n'));
 });
 
 test('the short command is only used when its folder is on PATH', (t) => {

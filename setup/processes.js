@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { SetupError } from './files.js';
+import { SetupError, codeOf } from './files.js';
 import { bytesOf, namesIn, programOf } from './places.js';
 
 /**
@@ -132,8 +132,19 @@ function processes() {
   const list = process.platform === 'win32'
     ? powershell("Get-Process PetTalk -ErrorAction SilentlyContinue | ForEach-Object { \"$($_.Id) $($_.Path)\" }")
     // Any other locale turns the letters of a Thai name into escapes.
-    : execFileSync('/bin/ps', ['-axo', 'pid=,comm='], { encoding: 'utf8', env: { LC_ALL: 'en_US.UTF-8' }, maxBuffer: 1 << 26 });
+    : ps(['-axo', 'pid=,comm='], { LC_ALL: 'en_US.UTF-8' });
   return [...list.matchAll(/^ *(\d+) (.*\bPetTalk(?:\.exe)?)\r?$/gmi)].map(([, pid, program]) => ({ pid: Number(pid), program }));
+}
+
+/** @param {string[]} args @param {Record<string, string>} env */
+function ps(args, env) {
+  try {
+    return execFileSync('/bin/ps', args, { encoding: 'utf8', env, maxBuffer: 1 << 26 });
+  } catch (error) {
+    // The sandbox of a coding agent lets nobody look at other programs.
+    if (codeOf(error) === 'EPERM') throw new SetupError('Not allowed to see which programs are running. Run this outside the sandbox.');
+    throw error;
+  }
 }
 
 /**
