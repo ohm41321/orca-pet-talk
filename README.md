@@ -82,7 +82,7 @@ uses the microphone, while the screen is locked, and after half an hour without 
 
 | | Bubble sits on the pet | Notes |
 | --- | --- | --- |
-| macOS | yes | Works over full-screen Orca, no special permission |
+| macOS | yes | No special permission needed |
 | Windows 10 and 11 | yes | Agents inside WSL cannot reach the pet |
 | Linux, X11 | yes | See-through corners need a compositor, which every common desktop has |
 | Linux, Wayland | in the corner | Wayland hides where other windows are. Start Orca with `--ozone-platform=x11` for the exact place |
