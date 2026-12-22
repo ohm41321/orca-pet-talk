@@ -1,4 +1,5 @@
-// What the owner does to the pet with the mouse, told from looks at the button a few times a second.
+// What the owner does to the pet with the mouse, told from looks at the button. The more often, the
+// better it is known where a drag began and ended.
 
 /** @typedef {{ x: number, y: number }} Point */
 
@@ -19,6 +20,11 @@ export class Touches {
   #last = null;
   /** @type {{ from: Point, place: P }|null} */
   #held = null;
+
+  /** The button went down on the pet and is not up yet. */
+  get isHeld() {
+    return this.#held !== null;
+  }
 
   /**
    * @param {{ now: number, pointer: Point, button: Button, grab: (point: Point) => P|null }} look `grab` is asked once for

@@ -67,6 +67,8 @@ import { Workday } from '../core/workday.js';
 const OWN_CHAT = '';
 
 const TICK_MS = 250;
+/** How often a hand on the pet is looked at. With TICK_MS a quick drag would be measured wrong by hundreds of pixels. */
+const HAND_MS = 30;
 /** A pointer that rests this long is not reading any more. */
 const POINTER_RESTS_MS = 3_000;
 const PET_LOOK_MS = 3_000;
@@ -110,6 +112,8 @@ export class PetTalk {
   #microphoneAskedAt = -Infinity;
   /** @type {Touches<Place>} */
   #touches = new Touches();
+  /** Set while the hand is on the pet. @type {(() => void)|null} */
+  #stopFollowing = null;
   /** The last answer to a touch. @type {{ speech: Speech|null, at: number }} */
   #touched = { speech: null, at: -Infinity };
   /** @type {() => void} */
@@ -136,6 +140,7 @@ export class PetTalk {
 
   stop() {
     this.#stopTicking();
+    this.#stopFollowing?.();
     if (!this.#parts) return;
     const { listener, voice, bubble, gear, tray } = this.#parts;
     listener.stop();
@@ -211,6 +216,7 @@ export class PetTalk {
     this.#speak();
     this.#startChat();
     this.#showGear(hasMoved);
+    this.#followHand();
   }
 
   /** A reminder nobody can see or hear would be used up for nothing. */
@@ -431,11 +437,22 @@ export class PetTalk {
 
   // A touch
 
+  /** After the gear, which has just found out where the pet is. */
+  #followHand() {
+    const { rect } = this.#petSeen;
+    const isNear = this.#touches.isHeld || (rect !== null && contains(rect, this.#pointer));
+    if (isNear) this.#stopFollowing ??= this.#parts.clock.every(HAND_MS, () => this.#feel());
+    else {
+      this.#stopFollowing?.();
+      this.#stopFollowing = null;
+    }
+  }
+
   #feel() {
     const { pet, owner, clock } = this.#parts;
     const button = owner.button();
     if (!button) return;
-    const touch = this.#touches.look({ now: clock.now(), pointer: this.#pointer, button, grab: (point) => this.#petAt(point) });
+    const touch = this.#touches.look({ now: clock.now(), pointer: owner.pointer(), button, grab: (point) => this.#petAt(point) });
     if (!touch) return;
     if (touch.kind === 'dragged') pet.moved(touch.place, touch.by);
     this.#answerTouch(touch.kind);

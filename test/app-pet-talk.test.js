@@ -27,8 +27,8 @@ const AWAY = { x: 10, y: 10 };
 /** A pet with a pretended Orca, screen, voice and clock. */
 async function desk({ hasVoice = true, chatsPerDay = 0 } = {}) {
   let now = START;
-  /** @type {() => void} */
-  let tick = () => {};
+  /** What runs, and how often. @type {Map<() => void, number>} */
+  const timers = new Map();
   /** Everything at work here, for the tests to look at and to change. */
   const world = {
     place: /** @type {Place|null} */ (PLACE),
@@ -122,7 +122,7 @@ async function desk({ hasVoice = true, chatsPerDay = 0 } = {}) {
     settings,
     loginItem,
     owner: { isHere: () => world.isHere, isActive: () => world.isActive, isInCall: async () => world.isInCall, pointer: () => world.pointer, button: () => world.button },
-    clock: { now: () => now, every: (_ms, run) => ((tick = run), () => world.log.push('clock off')) },
+    clock: { now: () => now, every: (ms, run) => (timers.set(run, ms), () => (timers.delete(run), world.log.push('clock off'))) },
     chatTimes: new ChatTimes({ saved: settings, random: () => 0 }),
     random: () => 0,
     quit: () => world.log.push('quit'),
@@ -139,9 +139,11 @@ async function desk({ hasVoice = true, chatsPerDay = 0 } = {}) {
   /** @param {string[]} calls */
   const ownerWrites = (session = 's', ...calls) => pet.notice({ type: 'replied', session, calls, at: now });
   const wait = async (/** @type {number} */ seconds) => {
-    for (let i = 0; i < seconds * 4; i++) {
-      now += 250;
-      tick();
+    const end = now + Math.ceil(seconds * 4) * 250;
+    while (now < end) {
+      now += 10;
+      for (const [run, ms] of [...timers]) if ((now - START) % ms === 0) run();
+      if (now % 250) continue;
       await null; // a question about the microphone is answered between two ticks
       await null;
       await null;
@@ -164,7 +166,7 @@ async function desk({ hasVoice = true, chatsPerDay = 0 } = {}) {
     world.think({ kind: 'said', text });
     await wait(0.5);
   };
-  return { pet, parts, thinks, world, settings, loginItem, gear, agentSays, stops, asks, ownerWrites, wait, choose, click };
+  return { pet, parts, thinks, world, settings, loginItem, gear, agentSays, stops, asks, ownerWrites, wait, choose, click, timers };
 }
 
 const question = lines.question.replace('{question}', 'Blue or red?');
@@ -893,6 +895,35 @@ test('a pet that was dragged is where it was put, and says so when it is let go'
   await wait(0.25);
   assert.equal(world.shown, lines.dragged[0]);
   assert.deepEqual(world.moves, [{ x: -300, y: -40 }]);
+});
+
+test('a hand on the pet is followed closely, so that a quick drag is measured right', async () => {
+  const { world, wait, timers } = await desk();
+  const often = () => [...timers.values()];
+  await wait(1);
+  assert.deepEqual(often(), [250], 'not while it is somewhere else');
+  world.pointer = ON_PET;
+  await wait(0.25);
+  assert.deepEqual(often(), [250, 30]);
+
+  // Down, away and up again, all between two ticks. The pointer moved freely before and after.
+  const { x, y } = ON_PET;
+  const look = (/** @type {number} */ left, /** @type {boolean} */ isDown, /** @type {number} */ moves) => {
+    world.pointer = { x: x - left, y };
+    world.button = { presses: isDown || left ? 1 : 0, moves, isDown };
+  };
+  /** @type {[number, boolean, number][]} */
+  const course = [[0, false, 5], [0, true, 5], [90, true, 5], [180, true, 5], [180, false, 5], [180, false, 5], [400, false, 9]];
+  const follow = [...timers].find(([, ms]) => ms === 30)?.[0];
+  assert.ok(follow);
+  for (const [left, isDown, moves] of course) {
+    look(left, isDown, moves);
+    follow();
+  }
+  assert.deepEqual(world.moves, [{ x: -180, y: 0 }]);
+
+  await wait(0.25);
+  assert.deepEqual(often(), [250], 'the hand is gone');
 });
 
 test('a touch never takes the place of a line that says something', async () => {
