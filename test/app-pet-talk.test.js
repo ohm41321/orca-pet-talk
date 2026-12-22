@@ -1057,6 +1057,29 @@ test('a hand that rests on the pet is looked at less often, but still between an
   assert.deepEqual(often(), [250], 'at rest it has no answer to give');
 });
 
+test('a hand that stays on the pet after a drag is still looked at closely', async () => {
+  const { world, wait, timers } = await desk();
+  world.pointer = ON_PET;
+  await wait(0.25);
+  world.button = { presses: 1, moves: 0, isDown: true };
+  await wait(0.25);
+  world.pointer = { x: ON_PET.x - 500, y: ON_PET.y };
+  await wait(1);
+  world.button = { presses: 1, moves: 1, isDown: false };
+  await wait(1);
+  assert.deepEqual([...timers.values()], [250, 30], 'the pet is under it, far from where it was');
+});
+
+test('at rest a bubble that is open comes along as closely as ever', async () => {
+  const { world, choose, wait, timers } = await desk();
+  choose(labels.rest);
+  choose('Talk to Mochi');
+  world.pointer = ON_PET;
+  await wait(1);
+  assert.equal(world.shown, lines.listening);
+  assert.deepEqual([...timers.values()], [250, 30]);
+});
+
 test('a joke does not come back after a talk, but what an agent said does', async () => {
   const { pet, world, agentSays, choose, wait, click } = await desk();
   await click();

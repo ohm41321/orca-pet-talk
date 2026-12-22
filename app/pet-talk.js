@@ -484,7 +484,9 @@ export class PetTalk {
   #pace() {
     if (this.#touches.isHeld || this.#isMoving()) return FOLLOW_MS;
     const { rect } = this.#petSeen;
-    if (!this.#canFeel || this.#parts.settings.quiet || !rect || !contains(rect, this.#pointer)) return null;
+    // At rest a touch gets no answer, but a chat with the pet may be open and comes along.
+    const isIdle = this.#parts.settings.quiet && !this.#speaking;
+    if (!this.#canFeel || isIdle || !rect || !contains(rect, this.#pointer)) return null;
     return this.#parts.clock.now() - this.#pointer.movedAt < STILL_AFTER_MS ? FOLLOW_MS : REST_MS;
   }
 
@@ -503,6 +505,8 @@ export class PetTalk {
     if (!touch) return;
     if (touch.kind === 'poked') return this.#answerTouch('poked');
     const place = pet.moved(touch.place, touch.by);
+    // The hand is on it wherever it goes, and may take it again at once.
+    this.#petSeen = { rect: place.pet, at: clock.now() };
     if (this.#speaking) this.#place(place);
     if (!wasDragging) this.#answerTouch('dragged');
   }

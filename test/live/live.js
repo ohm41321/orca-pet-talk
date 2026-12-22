@@ -165,6 +165,12 @@ else {
   hand('up');
   console.log('    paper while it is dragged:', held.share.toFixed(2));
   assert.ok(held.share > 0.3, 'the bubble is not on the head of a pet that is dragged');
+  // The hand stays where it is and clicks again.
+  hand(3500, 'down', 60, 'up');
+  await sleep(1000);
+  const again = bubble('3-poked-again', SULKY, carried);
+  console.log('    paper after a click right after that:', again.share.toFixed(2));
+  assert.ok(again.share > 0.3, 'no answer to a click after a drag');
   const put = await until('Orca to write the new place down', () => {
     const now = pet.onScreen();
     return now && now.pet.x !== from.pet.x ? now : null;

@@ -73,11 +73,14 @@ export class OrcaPet {
   moved(place, by) {
     const { window, pet } = place;
     const { zoom } = this.#settings;
-    const position = { x: (pet.x - window.x + by.x) / zoom, y: (pet.y - window.y + by.y) / zoom };
+    const wanted = { x: (pet.x - window.x + by.x) / zoom, y: (pet.y - window.y + by.y) / zoom };
+    // Orca keeps it inside its window, and writes that place down.
+    const kept = petRect(window, { ...wanted, ...this.#settings });
+    const position = { x: (kept.x - window.x) / zoom, y: (kept.y - window.y) / zoom };
     const last = this.#putDown;
     const earlier = !last ? [this.#position].filter((known) => known !== null) : last.from === place ? last.earlier : [...last.earlier, last.position];
     this.#putDown = { position, from: place, earlier, until: Date.now() + WRITTEN_WITHIN_MS };
-    return { ...place, pet: petRect(window, { ...position, ...this.#settings }) };
+    return { ...place, pet: kept };
   }
 
   /** @param {Rect} window @returns {PetState} */

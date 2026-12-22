@@ -212,6 +212,28 @@ test('dragged again before Orca wrote the first place down, the pet does not jum
   assert.equal(place().pet.x, start + 61, 'from then on the files are right again');
 });
 
+test('a pet dragged past the edge and back does not jump to the edge again', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
+  settingsOf(t).save('ui', { petSize: 200, uiZoomLevel: 0 });
+  savePosition('000001.log', 100, 100);
+  const { pet } = petIn();
+  const place = () => {
+    const now = pet.onScreen();
+    assert.ok(now);
+    return now;
+  };
+  const { window } = place();
+  const edge = window.width - 200;
+  pet.moved(place(), { x: edge - 100 + 90, y: 0 });
+  assert.equal(place().pet.x - window.x, edge);
+  pet.moved(place(), { x: -60, y: 0 });
+  // Orca keeps it inside the window before it writes the place down.
+  savePosition('000001.log', edge, 100);
+  assert.equal(place().pet.x - window.x, edge - 60);
+  savePosition('000001.log', edge - 60, 100);
+  assert.equal(place().pet.x - window.x, edge - 60);
+});
+
 test('a window in front hides the pet once it reaches into the box', () => {
   savePosition('000003.log', 0, 40); // the pet's box is 100,90 to 280,270
   const { pet, state } = petIn();
