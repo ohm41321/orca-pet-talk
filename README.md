@@ -78,6 +78,8 @@ Your choices in the menu stay as they are.
 - **Reminders.** A question nobody answered comes back after 10 minutes, then after 15, 20 and 30 more. They wait while you are
   away.
 - **Talk to it.** "Talk to Mochi" in the menu opens a chat with the pet itself. It can also start one, if you switch that on.
+- **It feels your hand** (macOS only). Click the pet or drag it, and it says one of its `poked` or `dragged` lines, never in place
+  of another line. While you drag it, the bubble stays on its head.
 - **One menu.** Point at the pet and click the gear at its feet, or use the cat in the menu bar or system tray: a chat, a test
   line, a break, open at login, and the voice if you have added one.
 
