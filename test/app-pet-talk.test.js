@@ -36,6 +36,8 @@ async function desk({ hasVoice = true, chatsPerDay = 0 } = {}) {
     button: /** @type {import('../core/touch.js').Button|null} */ ({ presses: 0, moves: 0, isDown: false }),
     /** Where the pet was dragged. @type {{ x: number, y: number }[]} */
     moves: [],
+    /** Where the bubble was put, by the pet it belongs to. @type {number[]} */
+    bubbleAt: [],
     isGearHit: false,
     isHere: true,
     isActive: true,
@@ -71,7 +73,10 @@ async function desk({ hasVoice = true, chatsPerDay = 0 } = {}) {
   const gear = { isVisible: false };
   /** @type {Parts} */
   const parts = {
-    pet: { onScreen: () => (world.looks++, world.place), moved: (_place, by) => world.moves.push(by) },
+    pet: { onScreen: () => (world.looks++, world.place), moved: (place, by) => {
+      world.moves.push(by);
+      return (world.place = { ...place, pet: { ...place.pet, x: place.pet.x + by.x, y: place.pet.y + by.y } });
+    } },
     chat: {
       idOfSession: (session) => (session ? `chat-of-${session}` : null),
       send: (text, chat) => new Promise((arrive) => {
@@ -98,7 +103,7 @@ async function desk({ hasVoice = true, chatsPerDay = 0 } = {}) {
         Object.assign(world, { canAnswer, project: next.project.label, answer: { answer: 'closed' }, shown: null });
       },
       answer: (answer, why) => (world.answer = { answer, why }),
-      place: () => {},
+      place: ({ pet: { x } }) => world.bubbleAt.push(x),
       show: () => (world.shown = speech?.text ?? null),
       hide: () => (world.shown = null),
       destroy: () => world.log.push('bubble gone'),
@@ -882,19 +887,42 @@ test('a click on the pet gets an answer, and never the same one twice in a row',
   assert.deepEqual([world.sent, world.thoughts, world.aloud], [[], [], []], 'it costs nothing and makes no sound');
 });
 
-test('a pet that was dragged is where it was put, and says so when it is let go', async () => {
-  const { world, wait } = await desk();
+test('a pet that is dragged says something on the way, and the bubble comes along', async () => {
+  const { world, gear, wait } = await desk();
+  world.pointer = ON_PET;
+  await wait(0.25);
+  world.button = { presses: 1, moves: 0, isDown: true };
+  await wait(0.5);
+  assert.equal(world.shown, null, 'only held');
+  assert.equal(gear.isVisible, true);
+  for (let way = 100; way <= 700; way += 100) {
+    world.pointer = { x: ON_PET.x - way, y: ON_PET.y - 40 };
+    await wait(1);
+    assert.equal(world.shown, lines.dragged[0], 'one line for the whole way');
+    assert.equal(world.bubbleAt.at(-1), PLACE.pet.x - way);
+  }
+  assert.equal(gear.isVisible, false, 'the gear does not hop after it');
+  world.button = { presses: 1, moves: 0, isDown: false };
+  await wait(4);
+  assert.equal(world.shown, lines.dragged[0]);
+  assert.deepEqual(world.moves.at(-1), { x: -700, y: -40 });
+  const { length } = world.moves;
+  await wait(2);
+  assert.equal(world.shown, null, 'over some seconds after it was put down');
+  assert.equal(world.moves.length, length);
+});
+
+test('whatever the pet says while it is dragged comes along', async () => {
+  const { world, agentSays, wait } = await desk();
+  agentSays('Hm, the cache.');
   world.pointer = ON_PET;
   await wait(0.25);
   world.button = { presses: 1, moves: 0, isDown: true };
   await wait(0.25);
-  world.pointer = { x: ON_PET.x - 300, y: ON_PET.y - 40 };
-  await wait(1);
-  assert.equal(world.shown, null);
-  world.button = { presses: 1, moves: 0, isDown: false };
+  world.pointer = { x: ON_PET.x - 300, y: ON_PET.y };
   await wait(0.25);
-  assert.equal(world.shown, lines.dragged[0]);
-  assert.deepEqual(world.moves, [{ x: -300, y: -40 }]);
+  assert.equal(world.shown, 'Hm, the cache.');
+  assert.equal(world.bubbleAt.at(-1), PLACE.pet.x - 300);
 });
 
 test('a hand on the pet is followed closely, so that a quick drag is measured right', async () => {
@@ -904,7 +932,7 @@ test('a hand on the pet is followed closely, so that a quick drag is measured ri
   assert.deepEqual(often(), [250], 'not while it is somewhere else');
   world.pointer = ON_PET;
   await wait(0.25);
-  assert.deepEqual(often(), [250, 30]);
+  assert.deepEqual(often(), [250, 16]);
 
   // Down, away and up again, all between two ticks. The pointer moved freely before and after.
   const { x, y } = ON_PET;
@@ -914,13 +942,13 @@ test('a hand on the pet is followed closely, so that a quick drag is measured ri
   };
   /** @type {[number, boolean, number][]} */
   const course = [[0, false, 5], [0, true, 5], [90, true, 5], [180, true, 5], [180, false, 5], [180, false, 5], [400, false, 9]];
-  const follow = [...timers].find(([, ms]) => ms === 30)?.[0];
+  const follow = [...timers].find(([, ms]) => ms === 16)?.[0];
   assert.ok(follow);
   for (const [left, isDown, moves] of course) {
     look(left, isDown, moves);
     follow();
   }
-  assert.deepEqual(world.moves, [{ x: -180, y: 0 }]);
+  assert.deepEqual(world.moves, [90, 180, 180].map((left) => ({ x: -left, y: 0 })));
 
   await wait(0.25);
   assert.deepEqual(often(), [250], 'the hand is gone');
