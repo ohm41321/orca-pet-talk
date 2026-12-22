@@ -41,6 +41,21 @@ test('a question is said as it was written', () => {
   assert.equal(speechFor(stop('question', { question }), persona).text, `shop asks: ${question}`);
 });
 
+test('a question is asked in the words of the pet', () => {
+  const persona = { ...khanom, words: { ผม: 'ขนม', ครับ: '', คะ: '', ทรงผม: 'ทรงผม', คะแนน: 'คะแนน', I: 'Khanom' } };
+  const said = (/** @type {string} */ question) => speechFor(stop('question', { question }), persona).text;
+  assert.equal(said('ให้ผม merge เลยไหมครับ?'), 'มีเรื่องถามหน่อย: ให้ขนม merge เลยไหม?');
+  assert.equal(said('ถ้าตกลง ผมจะ copy แล้วผมขอ merge นะ'), 'มีเรื่องถามหน่อย: ถ้าตกลง ขนมจะ copy แล้วขนมขอ merge นะ', 'Intl takes ผมจะ for one word');
+  assert.equal(said('รวมคะแนนกับแก้ทรงผมด้วยไหมคะ'), 'มีเรื่องถามหน่อย: รวมคะแนนกับแก้ทรงผมด้วยไหม', 'the longest counts');
+  assert.equal(said('Shall I merge IDEAS.md?'), 'มีเรื่องถามหน่อย: Shall Khanom merge IDEAS.md?', 'not inside a word where words have spaces');
+  assert.equal(said('ใช้ชื่อ "ผมอยู่ในรั้ว" ตามที่ผมเสนอไหม'), 'มีเรื่องถามหน่อย: ใช้ชื่อ "ผมอยู่ในรั้ว" ตามที่ขนมเสนอไหม', 'a name stays');
+  assert.equal(speechFor(stop('question', { question: 'ครับ' }), persona).text, 'มีเรื่องถามหน่อย: shop');
+
+  const questions = new OpenQuestions();
+  questions.add(stop('question', { question: 'ให้ผมลบไหมครับ' }));
+  assert.equal(questions.reminder(after(10), persona)?.speech.text, `${khanom.lines.reminders[0]} “ให้ขนมลบไหม”`);
+});
+
 test('reminders get sulkier and then stop', () => {
   const questions = new OpenQuestions();
   questions.add(stop('question', { question: 'A or B?' }));

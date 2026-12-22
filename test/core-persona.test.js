@@ -33,7 +33,7 @@ function problemIn(text) {
 }
 
 test('the characters that come with the app are read as they are written', () => {
-  for (const id of ['mochi', 'khanom']) assert.deepEqual(readPersona(json(id)), { chatsPerDay: 0, ...JSON.parse(json(id)) });
+  for (const id of ['mochi', 'khanom']) assert.deepEqual(readPersona(json(id)), { chatsPerDay: 0, words: {}, ...JSON.parse(json(id)) });
   assert.equal(problemIn(`\uFEFF${good}`), null, 'Notepad saves with a byte order mark');
   assert.equal(labelsOf(mochi), LABELS.en);
   assert.equal(problem((character) => delete character.voice), null, 'recordings are optional');
@@ -101,6 +101,13 @@ test('how often the pet starts a chat is a small whole number', () => {
     assert.equal(problem((character) => (character.chatsPerDay = times)), expected, String(times));
   }
   assert.equal(readPersona(JSON.stringify({ ...JSON.parse(good), chatsPerDay: 3 })).chatsPerDay, 3);
+});
+
+test('words the pet would not use are pairs of text, and the second may be empty', () => {
+  assert.equal(problem((character) => (character.words = { ผม: 'โมจิ', ครับ: '' })), null);
+  assert.equal(problem((character) => (character.words = ['ผม'])), 'words: must be an object, { … }');
+  assert.equal(problem((character) => (character.words = { ผม: 1 })), 'words.ผม: must be text');
+  assert.equal(problem((character) => (character.words = { ' ': 'x' })), 'words. : must not be empty');
 });
 
 test('a misspelt field is named, because leaving one out is no mistake', () => {

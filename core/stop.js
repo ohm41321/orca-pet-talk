@@ -2,7 +2,7 @@
 
 import { projectOf } from './project.js';
 import { createSpeech } from './speech.js';
-import { fill, tidy } from './text.js';
+import { fill, reword, tidy } from './text.js';
 
 /** @import { Persona } from './persona.js' */
 /** @import { Mood, Source, Speech } from './speech.js' */
@@ -40,7 +40,7 @@ export function needsAnswer(stop) {
  */
 export function speechFor(stop, persona) {
   const project = projectOf(stop.cwd).name || persona.lines.somewhere;
-  const text = tidy(fill(persona.lines[stop.kind], { project, question: stop.question || project }));
+  const text = tidy(fill(persona.lines[stop.kind], { project, question: reword(stop.question, persona.words) || project }));
   return {
     ...createSpeech({ text, ...KINDS[stop.kind], cwd: stop.cwd, at: stop.at }),
     session: stop.session,
@@ -107,7 +107,7 @@ export class OpenQuestions {
     const { reminders } = persona.lines;
     const line = reminders[Math.min(level, reminders.length) - 1];
     // The bubble with the question may be closed by now, so the reminder brings it along.
-    const text = tidy(stop.kind === 'question' && stop.question ? `${line} “${stop.question}”` : line);
+    const text = tidy(stop.kind === 'question' && stop.question ? `${line} “${reword(stop.question, persona.words)}”` : line);
     const speech = createSpeech({ text, mood: level === 1 ? 'curious' : 'sulky', cwd: stop.cwd, source: 'reminder', at: now });
     return { speech: { ...speech, session: stop.session, isBox: stop.call !== null }, level };
   }

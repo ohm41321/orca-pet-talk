@@ -132,6 +132,10 @@ Some lines come from the app and not from an agent: "done", "a question for you"
 `lines` to `character.json` for your own, as in `characters/mochi`; words in `{braces}` are filled in. The installer names every
 mistake.
 
+A question is read out in the agent's own words. If your pet would never say some of them, `words` puts others in their place, as in
+`characters/khanom`: `"words": { "ผม": "ขนม" }`. A Thai word is found inside longer ones too, so name those that have to stay as
+themselves: `"ทรงผม": "ทรงผม"`.
+
 The picture is Orca's: choose or import a pet there. This project comes with no pet picture, no voice and no voice model. Bring
 your own, and only ones you may use.
 

@@ -42,7 +42,7 @@ graphemes(text); tidy(text, max = 180); fill(line, { slot: value })
 LABELS = { en: Labels, th: Labels }
 
 // core/persona.js
-/** @typedef {{ id, name, language: 'en'|'th', lines: Lines, chatsPerDay: number, voice?: Record<string, string[]> }} Persona */
+/** @typedef {{ id, name, language: 'en'|'th', lines: Lines, chatsPerDay: number, words: Record<string, string>, voice?: Record<string, string[]> }} Persona */
 readPersona(json: string) -> Persona          // throws PersonaError; the message names the field
 labelsOf(persona) -> Labels;  recordings(persona) -> { file: string, text: string }[];  fill(line, { slot: value })
 

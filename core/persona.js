@@ -25,9 +25,10 @@ export { fill } from './text.js';
  * - `id` is part of file and command names.
  * - `language` is that of the menu and the buttons.
  * - `chatsPerDay` is how often the pet starts a chat by itself, as long as the owner has not chosen in the menu.
+ * - `words` are words of the agents that this pet would not use, and what it says instead when it reads out their questions.
  * - `voice` is the text of the recordings, only read by make-voice.js. The reminders are recorded as they are in `lines`.
  * @typedef {{ id: string, name: string, language: 'en'|'th', lines: Lines, chatsPerDay: number,
- *    voice?: Record<string, string[]> }} Persona
+ *    words: Record<string, string>, voice?: Record<string, string[]> }} Persona
  */
 
 /** The kinds become file names, so nothing else is let through. */
@@ -58,7 +59,7 @@ export function readPersona(json) {
 
   const given = raw.lines === undefined ? {} : object(raw.lines, 'lines');
   // A line that is left out is not missed, so a misspelt one has to be named here.
-  onlyKnown(raw, ['id', 'name', 'language', 'lines', 'chatsPerDay', 'voice'], 'character.json');
+  onlyKnown(raw, ['id', 'name', 'language', 'lines', 'chatsPerDay', 'words', 'voice'], 'character.json');
   onlyKnown(given, Object.keys(LINES[language]), 'lines');
   const lines = { ...linesFor(name, language), ...given };
   /** @param {keyof Lines} key @param {string[]} [slots] @param {string} [needed] */
@@ -94,6 +95,7 @@ export function readPersona(json) {
       dragged: spokenList(lines.dragged, 'lines.dragged'),
     },
     chatsPerDay,
+    words: wordsIn(raw.words ?? {}),
   };
   if (!persona.lines.reminders.length) throw new PersonaError('lines.reminders: at least one line');
 
@@ -119,6 +121,16 @@ function onlyKnown(given, known, field) {
   for (const key of Object.keys(given)) {
     if (!known.includes(key)) throw new PersonaError(`${field}: ${JSON.stringify(key)} is not one of ${known.join(', ')}`);
   }
+}
+
+/** @param {unknown} value @returns {Record<string, string>} */
+function wordsIn(value) {
+  const words = Object.entries(object(value, 'words')).map(([word, other]) => {
+    const field = `words.${word}`;
+    // Nothing in its place is fine: some pets leave out what others say to be polite.
+    return [spoken(word, field), other === '' ? '' : spoken(other, field)];
+  });
+  return Object.fromEntries(words);
 }
 
 /** @param {Persona} persona */

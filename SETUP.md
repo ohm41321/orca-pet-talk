@@ -68,6 +68,9 @@ Skip this for `mochi` and `khanom`. Make a folder `pets/<id>` with two files. Gi
   question nobody answered. The prompt has no say in these, and without `lines` they are neutral, in English or Thai. Offer to write
   them in the pet's own way, after `characters/mochi/character.json`, and always do it for another language. Every line is optional,
   and what stands in `{braces}` has to stay.
+- `words`, if the pet has its own way of saying "I" or of being polite: a question of a chat is read out as the agent wrote it, and this
+  puts the pet's words in place of the agent's, for example `{ "ผม": "โมจิ", "ครับ": "ค่ะ" }`. Longer words that contain one and have to
+  stay are named as themselves: `"ทรงผม": "ทรงผม"`. What is in quotation marks is left alone.
 
 `pets/poko/persona.md` is the pet's **system prompt**, plain text or Markdown:
 

@@ -43,3 +43,22 @@ export function tidy(text, max = 180) {
 export function fill(line, values) {
   return line.replace(/\{([^{}]*)\}/g, (slot, name) => (Object.hasOwn(values, name) ? values[name] : slot));
 }
+
+/**
+ * Puts other words in the place of some. Thai has no spaces, and Intl takes ผมจะ ("I will") for one word, so a Thai word counts
+ * wherever it stands; one that only looks alike, as คะแนน does for คะ, is kept by naming it too, since the longest that fits counts.
+ * In other scripts only whole words count. What is in quotation marks stays as it is.
+ * @param {string} text
+ * @param {Record<string, string>} others
+ */
+export function reword(text, others) {
+  const known = Object.keys(others).sort((a, b) => b.length - a.length);
+  if (!known.length) return text;
+  const patterns = known.map((word) => {
+    const exact = word.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
+    return /\p{Script=Thai}/u.test(word) ? exact : `(?<!\\p{L})${exact}(?!\\p{L})`;
+  });
+  const any = new RegExp(patterns.join('|'), 'gu');
+  const parts = text.split(/(“[^”]*”|"[^"]*")/);
+  return parts.map((part, index) => (index % 2 ? part : part.replace(any, (word) => others[word]))).join('');
+}
