@@ -171,7 +171,8 @@ test('a pet that was dragged is there at once, and Orca\'s files have the last w
   const before = pet.onScreen();
   assert.ok(before);
 
-  pet.moved(before, { x: 60, y: -24 });
+  const { pet: now, ...rest } = pet.moved(before, { x: 60, y: -24 });
+  assert.deepEqual([Math.round(now.x), Math.round(now.y), rest], [280, 146, { window: before.window, exact: true }]);
   assert.deepEqual(at(), [280, 146]);
   savePosition('000001.log', 100, 100);
   assert.deepEqual(at(), [280, 146], 'something else was written');

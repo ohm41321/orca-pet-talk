@@ -65,14 +65,16 @@ export class OrcaPet {
     return { window, pet, exact };
   }
 
-  /** The owner dragged the pet away from `place`. @param {{ window: Rect, pet: Rect }} place @param {Position} by */
-  moved({ window, pet }, by) {
+  /**
+   * The owner drags the pet away from `place`, or has put it down. Many times a second, so nothing is looked up.
+   * @template {{ window: Rect, pet: Rect }} P @param {P} place @param {Position} by @returns {P} where it is now
+   */
+  moved(place, by) {
+    const { window, pet } = place;
     const { zoom } = this.#settings;
-    this.#putDown = {
-      position: { x: (pet.x - window.x + by.x) / zoom, y: (pet.y - window.y + by.y) / zoom },
-      before: this.#position,
-      until: Date.now() + WRITTEN_WITHIN_MS,
-    };
+    const position = { x: (pet.x - window.x + by.x) / zoom, y: (pet.y - window.y + by.y) / zoom };
+    this.#putDown = { position, before: this.#position, until: Date.now() + WRITTEN_WITHIN_MS };
+    return { ...place, pet: petRect(window, { ...position, ...this.#settings }) };
   }
 
   /** @param {Rect} window @returns {PetState} */

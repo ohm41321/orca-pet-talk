@@ -6,8 +6,9 @@
 /** `presses` and `moves` only ever grow. `moves` leaves out those with the button down.
  * @typedef {{ presses: number, moves: number, isDown: boolean }} Button */
 
-/** `place` is what `grab` answered when the button went down.
- * @template P @typedef {{ kind: 'poked', place: P } | { kind: 'dragged', place: P, by: Point }} Touch */
+/** `dragging` comes with every look while the pet is in the hand, `dragged` once, when it is let go. `place` is what `grab`
+ * answered when the button went down, `by` the way from there.
+ * @template P @typedef {{ kind: 'poked', place: P } | { kind: 'dragging'|'dragged', place: P, by: Point }} Touch */
 
 /** Orca's own: a hand that moves less has not dragged its pet. */
 const DRAG_FROM = 4;
@@ -18,12 +19,16 @@ const LONGEST_GAP_MS = 1_000;
 export class Touches {
   /** @type {{ now: number, pointer: Point, button: Button }|null} */
   #last = null;
-  /** @type {{ from: Point, place: P }|null} */
+  /** @type {{ from: Point, place: P, isDragged: boolean }|null} */
   #held = null;
 
   /** The button went down on the pet and is not up yet. */
   get isHeld() {
     return this.#held !== null;
+  }
+
+  get isDragging() {
+    return this.#held?.isDragged ?? false;
   }
 
   /**
@@ -44,15 +49,18 @@ export class Touches {
     if (isNew) {
       const from = onlyDragged ? last.pointer : pointer;
       const place = grab(from);
-      this.#held = place && { from, place };
+      this.#held = place && { from, place, isDragged: false };
     }
-    if (!this.#held || button.isDown) return null;
+    if (!this.#held) return null;
 
     const { from, place } = this.#held;
-    this.#held = null;
     // A hand that leaves right after a click has not dragged anything.
-    const to = onlyDragged ? pointer : isNew ? from : last.pointer;
+    const to = onlyDragged || button.isDown ? pointer : isNew ? from : last.pointer;
     const by = { x: to.x - from.x, y: to.y - from.y };
-    return Math.hypot(by.x, by.y) < DRAG_FROM ? { kind: 'poked', place } : { kind: 'dragged', place, by };
+    // Once on its way it is dragged, even if it comes back to where it was.
+    const isDragged = this.#held.isDragged || Math.hypot(by.x, by.y) >= DRAG_FROM;
+    this.#held = button.isDown ? { from, place, isDragged } : null;
+    if (isDragged) return { kind: button.isDown ? 'dragging' : 'dragged', place, by };
+    return button.isDown ? null : { kind: 'poked', place };
   }
 }

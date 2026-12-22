@@ -91,7 +91,8 @@ spriteRect(pet: Rect) -> Rect               // the part of the box that takes cl
 
 // core/touch.js             the owner clicks the pet or drags it
 /** @typedef {{ presses: number, moves: number, isDown: boolean }} Button */
-class Touches { look({ now, pointer, button, grab }) -> { kind: 'poked', place } | { kind: 'dragged', place, by: { x, y } } | null }
+class Touches { isHeld; isDragging;
+                look({ now, pointer, button, grab }) -> { kind: 'poked', place } | { kind: 'dragging'|'dragged', place, by: { x, y } } | null }
 
 // system/paths.js           all from os.homedir(), APPDATA, XDG_CONFIG_HOME, TEMP at call time, so tests can move them
 orcaData(); mailbox(id); claudeProjects(); codexSessions()
@@ -110,7 +111,7 @@ createOrcaWindows({ toDip = (rect) => rect }) -> {
 new OrcaPet({ windows, workArea: () => Rect, remembered: { get() -> {x,y}|null, set({x,y}) } })
   .onScreen() -> { window: Rect, pet: Rect, exact: boolean }|null   // null: off, hidden or covered.
       // Without canSee, Orca is taken to fill the work area: exact is false.
-  .moved({ window, pet }, by: { x, y })     // the owner dragged it; Orca's files say so some seconds later
+  .moved(place, by: { x, y }) -> place      // the owner drags it or let it go; Orca's files say so some seconds later
 
 // system/orca-chat.js
 new OrcaChat({ running: () => { pid, exe }|null })

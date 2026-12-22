@@ -31,7 +31,7 @@ import { Workday } from '../core/workday.js';
 
 /**
  * What the pet works with. `parts.js` makes the real ones, tests bring their own.
- * - `pet.moved`: the owner dragged it. Orca's files say so only later.
+ * - `pet.moved`: the owner drags it or has put it down. Orca's files say so only later. Answers where it is now.
  * - `bubble.bounds`: null until it is drawn and on the screen.
  * - `bubble.isBusy`: the keyboard is in the field, or there is something written in it.
  * - `gear.takes`: a click there is not for the pet.
@@ -39,7 +39,7 @@ import { Workday } from '../core/workday.js';
  * - `owner.isHere`: someone can see and hear the pet. `isActive`: they are at the desk right now.
  * - `mind.ask`: the pet thinks for itself. Null when it has nothing to think with.
  * @typedef {{
- *   pet: { onScreen(): Place|null, moved(place: Place, by: { x: number, y: number }): void },
+ *   pet: { onScreen(): Place|null, moved(place: Place, by: { x: number, y: number }): Place },
  *   chat: { idOfSession(session: string): string|null, send(text: string, chat: string, labels: Labels): Promise<Outcome> },
  *   mind: { ask(prompt: string): Promise<{ kind: 'said', text: string } | { kind: 'failed', why: string } | null> },
  *   listener: { start(): void, stop(): void },
@@ -67,8 +67,8 @@ import { Workday } from '../core/workday.js';
 const OWN_CHAT = '';
 
 const TICK_MS = 250;
-/** How often a hand on the pet is looked at. With TICK_MS a quick drag would be measured wrong by hundreds of pixels. */
-const HAND_MS = 30;
+/** How often a hand on the pet is looked at, so that the bubble moves smoothly with a pet that is dragged. */
+const HAND_MS = 16;
 /** A pointer that rests this long is not reading any more. */
 const POINTER_RESTS_MS = 3_000;
 const PET_LOOK_MS = 3_000;
@@ -259,6 +259,8 @@ export class PetTalk {
       speaking.opensFieldUntil = -Infinity;
       this.#setAnswer(speaking, 'writing');
     }
+    // What it says about being carried is not over while it is.
+    if (this.#touches.isDragging && speaking.speech === this.#touched.speech) return;
     // The bubble waits for a pointer moving over it and for an answer being written, but not for a field left empty.
     if (this.#isPointedAt(bubble.bounds) || speaking.answer === 'sending' || (speaking.answer !== 'closed' && bubble.isBusy)) return;
     speaking.leftMs -= TICK_MS;
@@ -449,13 +451,16 @@ export class PetTalk {
   }
 
   #feel() {
-    const { pet, owner, clock } = this.#parts;
+    const { pet, owner, clock, bubble } = this.#parts;
     const button = owner.button();
     if (!button) return;
+    const wasDragging = this.#touches.isDragging;
     const touch = this.#touches.look({ now: clock.now(), pointer: owner.pointer(), button, grab: (point) => this.#petAt(point) });
     if (!touch) return;
-    if (touch.kind === 'dragged') pet.moved(touch.place, touch.by);
-    this.#answerTouch(touch.kind);
+    if (touch.kind === 'poked') return this.#answerTouch('poked');
+    const place = pet.moved(touch.place, touch.by);
+    if (this.#speaking) bubble.place(place);
+    if (!wasDragging) this.#answerTouch('dragged');
   }
 
   /** @param {{ x: number, y: number }} point */
@@ -487,6 +492,8 @@ export class PetTalk {
    * Orca's window every few seconds. @param {boolean} hasMoved */
   #showGear(hasMoved) {
     const { pet, gear, clock } = this.#parts;
+    // It would hop after a pet that is carried around.
+    if (this.#touches.isDragging) return gear.hide();
     if (!hasMoved && !gear.isVisible) return;
     const isOnPet = () => this.#petSeen.rect !== null && contains(this.#petSeen.rect, this.#pointer);
     if (isOnPet() || clock.now() - this.#petSeen.at > PET_LOOK_MS) {

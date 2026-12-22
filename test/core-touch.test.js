@@ -46,10 +46,14 @@ test('a click beside the pet', () => {
 
 test('dragging', () => {
   const { look } = hand();
+  /** @param {string} kind @param {number} x */
+  const by = (kind, x) => ({ kind, place: 'pet', by: { x, y: 0 } });
   look();
-  assert.equal(look({ x: 160, presses: 8, isDown: true }), null);
-  assert.equal(look({ x: 400 }), null);
-  assert.deepEqual(look({ x: 450, isDown: false }), { kind: 'dragged', place: 'pet', by: { x: 300, y: 0 } }, 'from where the hand rested');
+  assert.equal(look({ x: 153, presses: 8, isDown: true }), null, 'not yet');
+  assert.deepEqual(look({ x: 400 }), by('dragging', 250), 'from where the hand rested');
+  assert.deepEqual(look({ x: 151 }), by('dragging', 1), 'on its way, even back where it was');
+  assert.deepEqual(look({ x: 450, isDown: false }), by('dragged', 300));
+  assert.equal(look(), null, 'once');
   look({ x: 150, moves: 50 });
   assert.deepEqual(look({ x: 190, presses: 9 }), { kind: 'dragged', place: 'pet', by: { x: 40, y: 0 } }, 'between two looks');
 });
