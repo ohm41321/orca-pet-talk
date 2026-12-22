@@ -43,7 +43,7 @@ import { Workday } from '../core/workday.js';
  *   chat: { idOfSession(session: string): string|null, send(text: string, chat: string, labels: Labels): Promise<Outcome> },
  *   mind: { ask(prompt: string): Promise<{ kind: 'said', text: string } | { kind: 'failed', why: string } | null> },
  *   listener: { start(): void, stop(): void },
- *   bubble: { readonly bounds: Rect|null, readonly isBusy: boolean, say(speech: Speech, canAnswer: boolean): void,
+ *   bubble: { readonly bounds: Rect|null, readonly isBusy: boolean, say(speech: Speech, canAnswer: boolean, isTyped?: boolean): void,
  *     answer(answer: Answer, why?: string): void, place(place: Place): void, show(): void, hide(): void, destroy(): void },
  *   gear: { readonly isVisible: boolean, takes(point: { x: number, y: number }): boolean, show(pet: Rect): void, hide(): void, destroy(): void },
  *   tray: { refresh(): void, destroy(): void },
@@ -67,8 +67,10 @@ import { Workday } from '../core/workday.js';
 const OWN_CHAT = '';
 
 const TICK_MS = 250;
-/** How often a hand on the pet is looked at, so that the bubble moves smoothly with a pet that is dragged. */
-const HAND_MS = 16;
+/** While the hand is on the pet, or Orca's window moves: more often than any screen draws, so that the bubble stays on the head. */
+const FOLLOW_MS = 8;
+/** Looking for a while longer costs less than a bubble that falls behind. */
+const STILL_AFTER_MS = 500;
 /** A pointer that rests this long is not reading any more. */
 const POINTER_RESTS_MS = 3_000;
 const PET_LOOK_MS = 3_000;
@@ -112,8 +114,10 @@ export class PetTalk {
   #microphoneAskedAt = -Infinity;
   /** @type {Touches<Place>} */
   #touches = new Touches();
-  /** Set while the hand is on the pet. @type {(() => void)|null} */
+  /** Set while something is followed closely. @type {(() => void)|null} */
   #stopFollowing = null;
+  /** Where the bubble was last put, and when that changed. @type {{ place: Place|null, at: number }} */
+  #put = { place: null, at: -Infinity };
   /** The last answer to a touch. @type {{ speech: Speech|null, at: number }} */
   #touched = { speech: null, at: -Infinity };
   /** @type {() => void} */
@@ -152,7 +156,9 @@ export class PetTalk {
 
   /** @param {Speech} speech */
   hear(speech) {
-    if (!this.#parts.settings.quiet) this.#queue.add(speech);
+    if (this.#parts.settings.quiet) return;
+    this.#queue.add(speech);
+    this.#show();
   }
 
   /** @param {Happening} news */
@@ -216,7 +222,7 @@ export class PetTalk {
     this.#speak();
     this.#startChat();
     this.#showGear(hasMoved);
-    this.#followHand();
+    this.#follow();
   }
 
   /** A reminder nobody can see or hear would be used up for nothing. */
@@ -242,17 +248,35 @@ export class PetTalk {
     return voice.isFree();
   }
 
-  /** Nothing is looked up while there is nothing to say. */
-  #speak() {
+  /** The line whose turn it is, on the pet's head. Nothing is looked up while there is nothing to say.
+   * @returns {Speaking|null} null when there is none, or nobody can see it */
+  #show() {
     const { pet, bubble } = this.#parts;
-    if (!this.#speaking && this.#queue.isEmpty) return;
+    if (!this.#speaking && this.#queue.isEmpty) return null;
     const place = pet.onScreen();
-    // The time does not run out while nobody can see the pet.
-    if (!place) return bubble.hide();
+    if (!place) {
+      bubble.hide();
+      return null;
+    }
     const speaking = this.#speaking ?? this.#next();
-    if (!speaking) return;
-    bubble.place(place);
+    if (!speaking) return null;
+    this.#place(place);
     bubble.show();
+    return speaking;
+  }
+
+  /** @param {Place} place */
+  #place(place) {
+    const last = this.#put.place;
+    if (!last || !isSame(last.pet, place.pet) || !isSame(last.window, place.window)) this.#put = { place, at: this.#parts.clock.now() };
+    this.#parts.bubble.place(place);
+  }
+
+  /** The time does not run out while nobody can see the pet. */
+  #speak() {
+    const { bubble } = this.#parts;
+    const speaking = this.#show();
+    if (!speaking) return;
     // On a busy computer the page can take seconds to draw its first line.
     if (!bubble.bounds) return;
     if (this.#parts.clock.now() < speaking.opensFieldUntil && speaking.answer === 'closed') {
@@ -280,10 +304,10 @@ export class PetTalk {
     return this.#say(speech, speech.isBox ? null : speech.chat || chat.idOfSession(speech.session));
   }
 
-  /** @param {Speech} speech @param {string|null} chat */
-  #say(speech, chat, leftMs = secondsOf(speech) * 1000) {
+  /** @param {Speech} speech @param {string|null} chat @param {number} [leftMs] @param {boolean} [isTyped] */
+  #say(speech, chat, leftMs = secondsOf(speech) * 1000, isTyped) {
     this.#speaking = { speech, chat, leftMs, answer: 'closed', opensFieldUntil: -Infinity };
-    this.#parts.bubble.say(speech, chat !== null);
+    this.#parts.bubble.say(speech, chat !== null, isTyped);
     return this.#speaking;
   }
 
@@ -440,18 +464,24 @@ export class PetTalk {
   // A touch
 
   /** After the gear, which has just found out where the pet is. */
-  #followHand() {
+  #follow() {
+    const { clock } = this.#parts;
     const { rect } = this.#petSeen;
     const isNear = this.#touches.isHeld || (rect !== null && contains(rect, this.#pointer));
-    if (isNear) this.#stopFollowing ??= this.#parts.clock.every(HAND_MS, () => this.#feel());
-    else {
+    const isMoving = () => this.#speaking !== null && !this.#touches.isDragging && clock.now() - this.#put.at < STILL_AFTER_MS;
+    if (isNear || isMoving()) {
+      this.#stopFollowing ??= clock.every(FOLLOW_MS, () => {
+        this.#feel();
+        if (isMoving()) this.#show();
+      });
+    } else {
       this.#stopFollowing?.();
       this.#stopFollowing = null;
     }
   }
 
   #feel() {
-    const { pet, owner, clock, bubble } = this.#parts;
+    const { pet, owner, clock } = this.#parts;
     const button = owner.button();
     if (!button) return;
     const wasDragging = this.#touches.isDragging;
@@ -459,7 +489,7 @@ export class PetTalk {
     if (!touch) return;
     if (touch.kind === 'poked') return this.#answerTouch('poked');
     const place = pet.moved(touch.place, touch.by);
-    if (this.#speaking) bubble.place(place);
+    if (this.#speaking) this.#place(place);
     if (!wasDragging) this.#answerTouch('dragged');
   }
 
@@ -483,7 +513,8 @@ export class PetTalk {
     const text = lines[Math.floor(random() * lines.length)];
     const speech = this.#ownLine({ text, mood: kind === 'poked' ? 'sulky' : 'shocked' }, 'agent');
     this.#touched = { speech, at: clock.now() };
-    this.#say(speech, null, TOUCH_LINE_MS);
+    this.#say(speech, null, TOUCH_LINE_MS, false);
+    this.#show();
   }
 
   // The gear
@@ -579,6 +610,11 @@ export class PetTalk {
     loginItem.isOn = !loginItem.isOn;
     tray.refresh();
   }
+}
+
+/** @param {Rect} a @param {Rect} b */
+function isSame(a, b) {
+  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 }
 
 /** @param {Rect} rect @param {{ x: number, y: number }} point */

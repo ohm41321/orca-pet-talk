@@ -47,7 +47,9 @@ export class BubbleWindow {
     this.#persona = persona;
     this.#focusOrca = focusOrca;
     this.#state = {
-      line: 0, size: 0, language: persona.language, labels: labelsOf(persona), speaker: persona.name, text: '', isTyped: false, mood: null,
+      line: 0, size: 0, language: persona.language, labels: labelsOf(persona), speaker: persona.name,
+      // Never shown. The page lays it out while nobody waits, so that its fonts are there for the first real line.
+      text: persona.lines.test, isTyped: false, mood: null,
       project: '', hint: null, canClose: false, answer: 'closed', why: '', tailX: 60, tailUp: false, isShown: false,
     };
     // Electron cannot switch this on Linux. There a click on the bubble takes the keyboard, and hiding it gives it back.
@@ -92,8 +94,8 @@ export class BubbleWindow {
     return this.#window.isFocused() || this.#hasDraft;
   }
 
-  /** @param {Speech} speech @param {boolean} canAnswer */
-  say(speech, canAnswer) {
+  /** @param {Speech} speech @param {boolean} canAnswer @param {boolean} [isTyped] */
+  say(speech, canAnswer, isTyped = !speech.isBack) {
     const { moods } = this.#state.labels;
     const { name } = this.#persona;
     this.#hasDraft = false;
@@ -101,7 +103,7 @@ export class BubbleWindow {
       line: this.#state.line + 1,
       speaker: speech.mood ? `${name} (${moods[speech.mood]})` : name,
       text: speech.text,
-      isTyped: !speech.isBack,
+      isTyped,
       mood: speech.mood,
       project: speech.project.label,
       hint: canAnswer ? 'answer' : speech.isBox ? 'answerInChat' : null,
@@ -164,7 +166,9 @@ export class BubbleWindow {
   /** An old size would cut a new line, so nothing is placed or shown without the right one. */
   #arrange() {
     if (!this.#size || !this.#place) return;
-    const { x, y, tailX, tailUp } = layout(this.#place.window, this.#place.pet, this.#size);
+    const { x, y, tailX: tail, tailUp } = layout(this.#place.window, this.#place.pet, this.#size);
+    // In whole pixels: otherwise the page would draw the same bubble again for every step of a pet that moves.
+    const tailX = Math.round(tail);
     if (tailX !== this.#state.tailX || tailUp !== this.#state.tailUp) this.#update({ tailX, tailUp });
     const bounds = {
       x: Math.round(x) - PAD.left,

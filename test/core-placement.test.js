@@ -12,7 +12,8 @@ test('a pet in the corner keeps the bubble inside the window', () => {
   const pet = petRect(window, petAt(1220, 673, 250));
   assert.deepEqual(pet, { x: 1220, y: 706, width: 250, height: 250 });
   const place = layout(window, pet, bubble);
-  assert.deepEqual([place.x, place.y, place.tailUp], [1162, 616, false]);
+  assert.deepEqual([place.x, place.y, place.tailUp], [1162, 627, false]);
+  assert.equal(place.y + bubble.height, pet.y + 11, 'only the tail reaches into the box');
   assert.ok(Math.abs(place.x + place.tailX - (1220 + 250 * HEAD_X)) < 0.01);
 });
 

@@ -39,7 +39,7 @@ body {
 }
 #bubble.shown {
   opacity: 1;
-  transition: opacity 0.18s;
+  transition: opacity 0.06s;
 }
 #bubble.up {
   top: 25px;

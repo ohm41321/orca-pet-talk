@@ -12,8 +12,10 @@ const SPRITE = 192 / 208;
 const TITLE_BAR = 40;
 /** Orca keeps the pet this many CSS pixels below the top of its window, out of the title bar. */
 const PET_TOP = 36;
-/** A 192x208 sprite is drawn against the right edge of a square box, and the head of most pets is near its middle. */
-export const HEAD_X = 1 - SPRITE * 0.48;
+/** A 192x208 sprite is drawn against the right edge of a square box, and the head of most pets is a little left of its middle. */
+export const HEAD_X = 1 - SPRITE * 0.51;
+/** The tail is 11 pixels long. This much of it reaches into the box, down to the head and between the ears, if there are any. */
+const DIP = 11;
 
 /** The part of the box that the sprite fills. Only there does Orca take a click for the pet. @param {Rect} pet @returns {Rect} */
 export function spriteRect(pet) {
@@ -52,7 +54,7 @@ export function layout(window, pet, bubble) {
   const left = window.x + MARGIN;
   const right = Math.max(left, window.x + window.width - MARGIN - bubble.width);
   const x = clamp(head - bubble.width / 2, left, right);
-  const above = pet.y - bubble.height;
+  const above = pet.y - bubble.height + DIP;
   const tailUp = above < window.y + TITLE_BAR;
   const tailX = clamp(head - x, 28, Math.max(28, bubble.width - 28));
   return { x, y: tailUp ? pet.y + pet.height : above, tailX, tailUp };
