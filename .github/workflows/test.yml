@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   # Not on macOS: GitHub has few of those machines and gives up on a job that waited 15 minutes for one. Everything for macOS is
-  # in the one job below.
+  # in the one job below, on an Intel machine, because `macos-latest` (Apple silicon) is the one that runs out.
   units:
     strategy:
       fail-fast: false
@@ -38,7 +38,7 @@ jobs:
         include:
           - { os: ubuntu-latest, asset: 'orca-ide_*_amd64.deb' }
           - { os: windows-latest, asset: orca-windows-setup.exe }
-          - { os: macos-latest, asset: 'Orca-*-arm64-mac.zip' }
+          - { os: macos-26-intel, asset: orca-macos-x64.dmg }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -69,7 +69,9 @@ jobs:
       - name: macOS
         if: runner.os == 'macOS'
         run: |
-          ditto -xk orca-setup/*.zip /Applications
+          mkdir orca-disk
+          hdiutil attach -quiet -nobrowse -mountpoint orca-disk orca-setup/*.dmg
+          ditto orca-disk/Orca.app /Applications/Orca.app
           ORCA=/Applications/Orca.app/Contents/MacOS/Orca node test/live/live.js pictures
       - name: macOS units
         if: runner.os == 'macOS' && !cancelled()
