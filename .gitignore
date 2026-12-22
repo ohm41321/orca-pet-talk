@@ -1,0 +1,9 @@
+node_modules/
+pictures/
+.DS_Store
+# Voices and voice models belong to their makers.
+voice/
+*.pth
+*.index
+*.onnx
+*.safetensors

@@ -1,0 +1,39 @@
+#!/bin/sh
+# <pet>-say [--mood happy|sulky|shocked|thinking|worried|curious] [--keep] "text": the Orca pet says it in a speech
+# bubble. With --keep it stays until the owner answers or closes it. Installed as <id>-say; the name picks the pet.
+# Exits 0 even when the bubble app is closed, so a silent pet never breaks an agent's work.
+me=$(basename "$0")
+mood=
+keep=
+while :; do
+  case "${1:-}" in
+    --mood) mood=${2:-}; shift; [ $# -gt 0 ] && shift ;;
+    --mood=*) mood=${1#--mood=}; shift ;;
+    --keep) keep=keep; shift ;;
+    *) break ;;
+  esac
+done
+if [ $# -eq 0 ]; then
+  echo "usage: $me [--mood happy|sulky|shocked|thinking|worried|curious] [--keep] \"text\"" >&2
+  exit 64
+fi
+pet=${me%-say}-pet
+case "$(uname -s)" in
+  MINGW* | MSYS* | CYGWIN*) # Git Bash: the app reads Windows paths, and the user's TEMP is private already
+    dir=$(cygpath -u "${TEMP:-/tmp}")/$pet
+    folder=$(cygpath -w "$PWD")
+    [ -d "$dir" ] || dir= ;;
+  *)
+    dir=/tmp/$pet-$(id -u)
+    folder=$PWD
+    if [ ! -d "$dir" ] || [ -L "$dir" ] || [ ! -O "$dir" ]; then dir=; fi ;;
+esac
+if [ -z "$dir" ]; then
+  echo "$me: the pet's app is not running, nothing shown"
+  exit 0
+fi
+# Five header lines, then the text; the mood must stay on its own line.
+mood=$(printf %s "$mood" | tr -cd a-z)
+draft=$(mktemp "$dir/draft.XXXXXX") || exit 0
+printf '%s\n%s\n%s\n%s\n%s\n%s\n' "$folder" "${CLAUDE_CODE_SESSION_ID:-${CODEX_THREAD_ID:-}}" "${ORCA_AGENT_SESSION_ID:-}" "$mood" "$keep" "$*" >"$draft"
+mv "$draft" "$dir/$(date +%s)-$$.say"

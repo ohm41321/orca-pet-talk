@@ -1,0 +1,123 @@
+# Orca Pet Talk
+
+[![test](https://github.com/ohm41321/orca-pet-talk/actions/workflows/test.yml/badge.svg)](https://github.com/ohm41321/orca-pet-talk/actions/workflows/test.yml)
+![macOS, Windows, Linux](https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-1c2145)
+[![MIT](https://img.shields.io/badge/license-MIT-1c2145)](LICENSE)
+
+[ภาษาไทย](README.th.md)
+
+**Your pet in [Orca](https://github.com/stablyai/orca) gets a voice of its own.** A speech bubble shows what the pet thinks
+about the work, and you can answer right in it.
+
+![A pet in Orca with a speech bubble](docs/bubble.png)
+
+The words come from the agent that is already working for you: Claude Code and Codex learn to think as your pet and call
+`mochi-say '...'` when it has something to say. No extra model is called, nothing leaves your machine, and Orca is not modified.
+
+*An unofficial companion. Not made by or affiliated with Orca's makers.*
+
+## Install
+
+You need [Orca](https://github.com/stablyai/orca) with its pet switched on (Settings → Experimental) and
+[Node.js](https://nodejs.org) 22.13 or newer.
+
+```sh
+git clone https://github.com/ohm41321/orca-pet-talk.git
+cd orca-pet-talk
+npm install
+node install.js            # Mochi, who speaks English
+node install.js khanom     # or Khanom, who speaks Thai
+```
+
+The same commands work on macOS, Windows and Linux. Chats started from now on know the pet. Try it:
+
+```sh
+mochi-say 'Hello!'
+mochi-say --mood shocked --keep 'Which one should I delete?'
+```
+
+If the command is not found, `~/.local/bin` is not on your `PATH`; the installer prints the full path to use instead.
+`node uninstall.js` takes everything out again.
+
+## What it does
+
+- **Thoughts, not reports.** The agent says what the pet thinks, with a mood (`happy` `sulky` `shocked` `thinking` `worried`
+  `curious`) that colours the bubble.
+- **Important things stay.** A question, trouble, a reminder and any line with `--keep` stay until you answer or press ✕. Other
+  lines go after 8 to 25 seconds, depending on their length.
+- **Answer in the bubble.** Click it, type, Enter. The text goes to the chat that spoke; a busy chat reads it after its current
+  turn. A question with buttons has to be answered in the chat itself.
+- **Reminders.** A question nobody answered comes back after 10 minutes, then after 15, 20 and 30 more. They wait while you are
+  away.
+- **One menu.** Point at the pet and click the gear at its feet, or use the cat in the menu bar or system tray: a test line, a
+  break, open at login, and the voice if you have added one.
+
+## Your own character
+
+Copy `characters/mochi` anywhere, change it, and run `node install.js path/to/your-pet`.
+
+- `character.json`: `id` (names the command, `<id>-say`), `name`, `language` of the menu (`en` or `th`), and what the pet says
+  without an agent. Words in `{braces}` are filled in. The installer names every mistake.
+- `persona.md`: how the pet talks and thinks. It becomes part of the rules in `agent/rules.md`, which every character shares.
+
+The picture is Orca's: choose or import a pet there. This project comes with no pet picture, no voice and no voice model. Bring
+your own, and only ones you may use.
+
+### A voice, if you want one
+
+The pet is silent until you give it recordings. Any program that turns a line into a sound file will do, including a script around
+your own voice model:
+
+```sh
+node make-voice.js mochi 'say -o "$OUT" "$LINE"'     # macOS's own voice, as an example
+node install.js mochi                                # then switch "Voice" on in the menu
+```
+
+The command runs once per fixed line, with the text in `LINE` and the file to write in `OUT`. You can also put recordings into the
+character's `voice/` folder by hand (`finished-1.m4a`, `question-1.mp3`, `reminder-1.wav`, ...). The pet keeps quiet while an app
+uses the microphone, while the screen is locked, and after half an hour without a touch of mouse or keyboard.
+
+## Systems
+
+| | Bubble sits on the pet | Notes |
+| --- | --- | --- |
+| macOS | yes | Works over full-screen Orca, no special permission |
+| Windows 10 and 11 | yes | Agents inside WSL cannot reach the pet |
+| Linux, X11 | yes | See-through corners need a compositor, which every common desktop has |
+| Linux, Wayland | in the corner | Wayland hides where other windows are. Start Orca with `--ozone-platform=x11` for the exact place |
+
+Every change is tested on all three systems next to the newest real Orca, and again every week, because Orca has no interface for
+its pet: this app reads the pet's place and size from Orca's own files. **An Orca update can change them**; the bubble may then
+appear in the wrong place until this app is updated.
+
+## What the installer changes
+
+| | macOS | Windows | Linux |
+| --- | --- | --- | --- |
+| App | `~/Applications/Mochi Pet Talk.app` | `%LOCALAPPDATA%\Programs\mochi-pet-talk` | `~/.local/share/mochi-pet-talk` |
+| Command | `~/.local/bin/mochi-say` | `%USERPROFILE%\.local\bin\mochi-say` | `~/.local/bin/mochi-say` |
+
+On every system it also writes `~/.claude/mochi-pet.md` with one import line in `~/.claude/CLAUDE.md`, and a marked block in
+`~/.codex/AGENTS.md`. One pet at a time: installing another character takes the one before out.
+
+If Claude asks for permission before every line, allow the command in `~/.claude/settings.json`:
+
+```json
+{ "permissions": { "allow": ["Bash(mochi-say:*)"] } }
+```
+
+## How it works
+
+- The say command drops a small file into a folder only you can write to. The app shows it and deletes it. With the app closed the
+  command prints a note and exits 0, so a silent pet never breaks an agent's work.
+- An agent that stops without a word gets one of the character's fixed lines, read from the session files in `~/.claude/projects`
+  and `~/.codex/sessions`. A reply counts as a question when its last line asks something, in English or Thai.
+- An answer goes through Orca's own command, `orca agent send`. Orca queues messages behind an open question or permission box,
+  so an answer to such a chat is held back with a note.
+
+[DESIGN.md](DESIGN.md) describes the modules. `npm test` runs the tests and `npm run check` the type check. Ideas and fixes are
+welcome.
+
+## License
+
+[MIT](LICENSE)

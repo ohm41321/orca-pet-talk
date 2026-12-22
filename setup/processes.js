@@ -1,0 +1,133 @@
+// Starting and stopping an installed app. It is told apart by the exact path of its program, never by a part of the name.
+
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { SetupError } from './files.js';
+import { bytesOf, namesIn, programOf } from './places.js';
+
+/**
+ * Arguments the app must always be started with.
+ * @param {string} app its folder
+ */
+export function startArguments(app) {
+  if (process.platform !== 'linux') return [];
+  // Orca's window can only be found through X11. Without the sandbox a page could reach the system, but the app only
+  // loads its own local files; it is left out only where Chromium cannot start with it.
+  return ['--ozone-platform=x11', ...(canSandbox(app) ? [] : ['--no-sandbox'])];
+}
+
+/** Chromium needs either a helper that belongs to root or the right to make user namespaces. @param {string} app */
+function canSandbox(app) {
+  const helper = fs.statSync(path.join(app, 'chrome-sandbox'), { throwIfNoEntry: false });
+  if (helper?.uid === 0 && helper.mode & 0o4000) return true;
+  const is = (/** @type {string} */ setting, /** @type {string} */ value) => bytesOf(`/proc/sys/${setting}`)?.trim() === value;
+  return !is('kernel/apparmor_restrict_unprivileged_userns', '1')
+    && !is('kernel/unprivileged_userns_clone', '0')
+    && !is('user/max_user_namespaces', '0');
+}
+
+/** Someone who runs this from an editor made with Electron may have this set, and then the app would start as plain Node. */
+function environment() {
+  const { ELECTRON_RUN_AS_NODE: _, ...rest } = process.env;
+  return rest;
+}
+
+/** @param {string} app */
+export async function start(app) {
+  const program = programOf(app);
+  if (process.platform === 'darwin') {
+    execFileSync('/usr/bin/open', ['-g', app]); // -g leaves the focus where it is
+  } else {
+    const child = spawn(program, startArguments(app), { detached: true, stdio: 'ignore', cwd: os.homedir(), env: environment() });
+    await once(child, 'spawn');
+    child.unref();
+  }
+  // An app that breaks while it loads was started without an error too.
+  await sleep(2000);
+  if (!running(program).length) throw new SetupError(`it ended right away. Run "${program}" in a terminal to see why`);
+}
+
+/**
+ * Asks the app to close, and ends it when it does not.
+ * @param {string} app
+ * @param {{ answersQuit?: boolean, patience?: number }} [options] the old Swift version does not know `--quit`
+ */
+export async function stop(app, { answersQuit = true, patience = 5000 } = {}) {
+  const program = programOf(app);
+  if (!running(program).length) return;
+  const until = Date.now() + patience;
+  if (answersQuit) {
+    spawnSync(program, [...startArguments(app), '--quit'], { stdio: 'ignore', timeout: patience, killSignal: 'SIGKILL', env: environment() });
+  } else {
+    end(program, 'SIGTERM');
+  }
+  if (await isGone(program, until)) return;
+  end(program, 'SIGKILL');
+  if (!(await isGone(program, Date.now() + 5000))) throw new SetupError(`${app} is running and cannot be closed. Close it and run this again.`);
+}
+
+/** @param {string} program @param {number} until */
+async function isGone(program, until) {
+  while (running(program).length) {
+    if (Date.now() > until) return false;
+    await sleep(100);
+  }
+  return true;
+}
+
+/** @param {string} program @param {NodeJS.Signals} signal */
+function end(program, signal) {
+  for (const pid of running(program)) {
+    try {
+      process.kill(pid, signal);
+    } catch {} // gone in the meantime
+  }
+}
+
+/** @param {string} program @returns {number[]} */
+export function running(program) {
+  const wanted = real(program);
+  return processes().filter((each) => real(each.program) === wanted).map((each) => each.pid);
+}
+
+/** @param {string} file */
+function real(file) {
+  try {
+    return fs.realpathSync.native(file);
+  } catch {
+    return file;
+  }
+}
+
+/** Every running program called PetTalk. @returns {{ pid: number, program: string }[]} */
+function processes() {
+  if (process.platform === 'linux') {
+    return namesIn('/proc').filter((name) => /^\d+$/.test(name)).flatMap((pid) => {
+      try {
+        return [{ pid: Number(pid), program: fs.readlinkSync(`/proc/${pid}/exe`) }];
+      } catch {
+        return []; // another user's, or gone
+      }
+    });
+  }
+  const list = process.platform === 'win32'
+    ? powershell("Get-Process PetTalk -ErrorAction SilentlyContinue | ForEach-Object { \"$($_.Id) $($_.Path)\" }")
+    // Any other locale turns the letters of a Thai name into escapes.
+    : execFileSync('/bin/ps', ['-axo', 'pid=,comm='], { encoding: 'utf8', env: { LC_ALL: 'en_US.UTF-8' }, maxBuffer: 1 << 26 });
+  return [...list.matchAll(/^ *(\d+) (.*\bPetTalk(?:\.exe)?)\r?$/gmi)].map(([, pid, program]) => ({ pid: Number(pid), program }));
+}
+
+/**
+ * Values go in as environment variables: they need no quoting and keep every letter.
+ * @param {string} script @param {Record<string, string>} [values]
+ */
+export function powershell(script, values = {}) {
+  const utf8 = '$ErrorActionPreference = "Stop"; [Console]::OutputEncoding = [Text.Encoding]::UTF8; ';
+  return execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', utf8 + script], {
+    encoding: 'utf8', env: { ...process.env, ...values }, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+}

@@ -1,0 +1,30 @@
+{
+  "id": "mochi",
+  "name": "Mochi",
+  "language": "en",
+  "lines": {
+    "finished": "{project} is done! Come and have a look?",
+    "question": "I have a question for you: {question}",
+    "plan": "The plan for {project} is ready. It waits for your OK.",
+    "trouble": "{project} ran into trouble. Can you take a look?",
+    "somewhere": "your work",
+    "reminders": [
+      "Psst, I am still waiting for your answer.",
+      "You forgot about me, didn't you?",
+      "All this waiting. My feet hurt, and I barely have feet.",
+      "Fine, I'll stop asking. I'll just sit here."
+    ],
+    "test": "I'm right here! Can you see me?",
+    "sent": "Sent to the chat!",
+    "blocked": "That chat has an open box. Answer it there first, please.",
+    "refused": "I could not send it: {reason}",
+    "unsure": "I am not sure it arrived. Look in the chat before you send it again.",
+    "answered": "(Typed in Mochi's bubble that said “{line}”)"
+  },
+  "voice": {
+    "finished": ["All done! Come and have a look."],
+    "question": ["I have a question for you."],
+    "trouble": ["We ran into trouble. Can you help?"],
+    "hello": ["Voice is on. Can you hear me?"]
+  }
+}

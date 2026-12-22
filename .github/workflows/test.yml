@@ -1,0 +1,77 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  # Orca's files may change with any of its updates.
+  schedule:
+    - cron: '17 3 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  units:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+
+  # A pet is installed next to the newest real Orca and has to speak above Orca's own pet.
+  with-orca:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, asset: 'orca-ide_*_amd64.deb' }
+          - { os: windows-latest, asset: orca-windows-setup.exe }
+          - { os: macos-latest, asset: 'Orca-*-arm64-mac.zip' }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - name: Download Orca
+        shell: bash
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: gh release download --repo stablyai/orca --pattern '${{ matrix.asset }}' --dir orca-setup
+
+      - name: Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ./orca-setup/*.deb xvfb openbox picom dbus-x11 xdotool imagemagick fonts-noto-core >/dev/null
+          sh test/live/linux.sh
+      - name: Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Start-Process (Resolve-Path orca-setup\*.exe) -ArgumentList '/S' -Wait
+          $env:ORCA = (Get-ChildItem "$env:LOCALAPPDATA\Programs", $env:ProgramFiles -Recurse -Filter Orca.exe -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
+          Write-Output "Orca: $env:ORCA"
+          Get-Process Orca -ErrorAction SilentlyContinue | Stop-Process -Force
+          node test/live/live.js pictures
+      - name: macOS
+        if: runner.os == 'macOS'
+        run: |
+          ditto -xk orca-setup/*.zip /Applications
+          ORCA=/Applications/Orca.app/Contents/MacOS/Orca node test/live/live.js pictures
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pictures-${{ runner.os }}
+          path: pictures/*.png

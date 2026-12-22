@@ -1,0 +1,123 @@
+# How it is put together
+
+One codebase for macOS, Windows and Linux: plain JavaScript modules with JSDoc types, no build step. `npm test` runs the
+tests, `npm run check` type-checks. The app runs in Electron; Orca itself is never modified, only read.
+
+| Folder | What | May import |
+| --- | --- | --- |
+| `core/` | What the pet says and when. Pure functions and small classes; no Electron, no files except `project.js` | `node:` only |
+| `system/` | Orca's window, files and command; the mailbox; session files; the microphone | `core/`, `koffi`, `node:` |
+| `app/` | Electron: the bubble, the gear, the tray, the voice, and `pet-talk.js`, which ties it all together | everything |
+| `bin/` | The `<id>-say` command agents call | `node:` only |
+| `setup/` with `install.js` `uninstall.js` `make-voice.js` | Installing and removing, run with plain Node and not part of the installed app. A new runtime dependency has to be named in `setup/build.js` | `core/`, `system/paths.js`, `node:`, `@electron/packager` |
+
+## Conventions
+
+- Times are epoch milliseconds, durations are milliseconds, all with that in the name where it is not obvious (`tookMs`).
+- `Rect` is `{ x, y, width, height }` in Electron's DIP screen coordinates, origin at the top left of the main display.
+- Text is counted and cut in graphemes (`Intl.Segmenter`), because Thai marks belong to the letter under them.
+- Reading Orca's files can fail at any moment (it is running). A failed read keeps the last known value; nothing throws
+  out of a tick.
+
+## Contracts
+
+```js
+// core/speech.js
+/** @typedef {'happy'|'sulky'|'shocked'|'thinking'|'worried'|'curious'} Mood */
+/** @typedef {'agent'|'finished'|'question'|'trouble'|'reminder'} Source */
+/** @typedef {{ name: string, worktree: string|null, label: string }} Project   from core/project.js */
+/** @typedef {{ text: string, mood: Mood|null, cwd: string, project: Project, source: Source, at: number,
+ *    session: string, chat: string, isBox: boolean, stays: boolean, isBack: boolean }} Speech */
+MOODS; createSpeech({ text, mood = null, cwd, source, at }) -> Speech
+secondsOf(speech); tidy(text, max = 180); graphemes(text) -> string[]; isChat(id)
+speechFromSayFile(contents, at, sessionFolder = () => null) -> Speech|null
+messageFor(speech, answer, persona) -> string
+isSettled(speech, session, at) -> boolean
+class SpeechQueue { isEmpty; add(speech); answered(session, at); next(now) -> Speech|null; hasNews(shown); putBack(shown) }
+
+// core/text.js              shared by speech.js and persona.js, which export these too
+graphemes(text); tidy(text, max = 180); fill(line, { slot: value })
+
+// core/labels.js
+LABELS = { en: Labels, th: Labels }
+
+// core/persona.js
+/** @typedef {{ id, name, language: 'en'|'th', lines: Lines, voice?: Record<string, string[]> }} Persona */
+readPersona(json: string) -> Persona          // throws PersonaError; the message names the field
+labelsOf(persona) -> Labels;  recordings(persona) -> { file: string, text: string }[];  fill(line, { slot: value })
+
+// core/project.js
+projectOf(folder, home = os.homedir()) -> Project
+
+// core/stop.js
+/** @typedef {{ kind: 'finished'|'question'|'plan'|'trouble', question: string, session: string, call: string|null,
+ *    cwd: string, at: number, tookMs: number|null }} Stop */
+/** @typedef {{ type: 'stopped', stop: Stop } | { type: 'replied', session: string, calls: string[], at: number }} Happening */
+needsAnswer(stop); speechFor(stop, persona) -> Speech
+class OpenQuestions { add(stop); contains(session); replied(session, calls) -> boolean; isDue(now);
+                      reminder(now, persona) -> { speech: Speech, level: number }|null }
+
+// core/transcript.js        a `line` is one line of a session file, as a string
+claudeFolder(head, home) -> string|null;  claudeNews(line, folder, now) -> Happening|null
+/** @typedef {{ id: string, cwd: string, isSubagent: boolean }} CodexSession */
+codexSession(firstLine) -> CodexSession|null;  codexNews(line, session, now) -> Happening|null;  questionAtEnd(reply) -> string|null
+
+// core/pet-position.js      bytes of Chromium's Local Storage files
+latestInLog(buffer) -> { x, y }|null;  latestInTable(buffer) -> { x, y }|null
+
+// core/placement.js
+/** @typedef {{ x: number, y: number, size: number, visible: boolean, zoom: number }} PetState */
+petRect(window: Rect, pet: PetState) -> Rect
+layout(window: Rect, pet: Rect, bubble: { width, height }) -> { x, y, tailX, tailUp }
+
+// system/paths.js           all from os.homedir(), APPDATA, XDG_CONFIG_HOME, TEMP at call time, so tests can move them
+orcaData(); mailbox(id); claudeProjects(); codexSessions()
+
+// system/orca-window.js
+/** @typedef {{ window: Rect, above: Rect[], pid: number, exe: string }} OrcaWindow
+ *    window: the page's area, without a title bar that is not part of the page. above: other apps' windows in front. */
+createOrcaWindows({ toDip = (rect) => rect }) -> {
+  find() -> OrcaWindow|null                   // null: Orca is not running, minimised, or on another desktop
+  canSee: boolean                             // read it after find(). false: Orca runs, but on Wayland nobody may look at windows
+  running() -> { pid: number, exe: string }|null   // works even when canSee is false
+  isDisplayAsleep() -> boolean
+  focus() }                                   // hands the keyboard back to Orca
+
+// system/orca-pet.js
+new OrcaPet({ windows, workArea: () => Rect, remembered: { get() -> {x,y}|null, set({x,y}) } })
+  .onScreen() -> { window: Rect, pet: Rect, exact: boolean }|null   // null: off, hidden or covered.
+      // Without canSee, Orca is taken to fill the work area: exact is false.
+
+// system/orca-chat.js
+new OrcaChat({ running: () => { pid, exe }|null })
+  .idOfSession(session) -> string|null
+  .send(text, chat, labels) -> Promise<{ kind: 'sent' } | { kind: 'blocked' } | { kind: 'refused', why: string } | { kind: 'unsure' }>
+
+// system/listener.js
+new Listener({ petId, heard(speech), happened(happening) }).start() / .stop()
+
+// system/microphone.js
+isMicrophoneOn() -> Promise<boolean>
+
+// app/pet-talk.js
+new PetTalk({ persona, voiceFolder: string|null }).start() / .stop()
+```
+
+## The mailbox
+
+`<id>-say` writes `<epoch>-<pid>.say` into a folder only the owner can write to: `/tmp/<id>-pet-<uid>` (mode 0700) on macOS and
+Linux, `%TEMP%\<id>-pet` on Windows. Six parts, one per line: the shell's folder, the Claude or Codex session id, the Orca
+chat id, the mood, `keep` or nothing, then the text to the end of the file. It is written under another name and renamed, so
+the app never reads half a file. No folder means the app is closed: the command says so and exits 0.
+
+## Installed files
+
+| | macOS | Windows | Linux |
+| --- | --- | --- | --- |
+| App | `~/Applications/<Name> Pet Talk.app` | `%LOCALAPPDATA%\Programs\<id>-pet-talk\` + Start menu | `~/.local/share/<id>-pet-talk/` + `.desktop` file |
+| Command | `~/.local/bin/<id>-say` | `%USERPROFILE%\.local\bin\<id>-say` (sh) and `.cmd` | `~/.local/bin/<id>-say` |
+| Rules | `~/.claude/<id>-pet.md` and an import line in `~/.claude/CLAUDE.md`; a marked block in `~/.codex/AGENTS.md` | same | same |
+| Settings | Electron's `userData`, `<appData>/<id>-pet-talk/settings.json`: `quiet`, `aloud`, `petPosition` | same | same |
+
+The character travels inside the app: `<resources>/character/character.json` and `<resources>/character/voice/`. The app answers a
+second start with `--quit` by closing, which is how the installer stops it.

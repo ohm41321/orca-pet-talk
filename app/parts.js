@@ -1,0 +1,81 @@
+// The real parts of the pet: windows, files, sounds and Orca.
+
+import { app, dialog, powerMonitor, screen } from 'electron';
+import { join } from 'node:path';
+import { labelsOf } from '../core/persona.js';
+import { Listener } from '../system/listener.js';
+import { isMicrophoneOn } from '../system/microphone.js';
+import { OrcaChat } from '../system/orca-chat.js';
+import { OrcaPet } from '../system/orca-pet.js';
+import { createOrcaWindows } from '../system/orca-window.js';
+import { BubbleWindow } from './bubble-window.js';
+import { GearWindow } from './gear-window.js';
+import { LoginItem } from './login-item.js';
+import { PagePlayer } from './player.js';
+import { Settings } from './settings.js';
+import { PetTray } from './tray.js';
+import { Voice } from './voice.js';
+
+/** @import { Persona } from '../core/persona.js' */
+/** @import { Rect } from '../core/placement.js' */
+/** @import { Parts, PetTalk } from './pet-talk.js' */
+
+/** Half an hour, because watching a video needs no hand on the mouse. */
+const AWAY_SECONDS = 30 * 60;
+
+/** @param {{ persona: Persona, voiceFolder: string|null, petTalk: PetTalk }} options @returns {Parts} */
+export function createParts({ persona, voiceFolder, petTalk }) {
+  const labels = labelsOf(persona);
+  const name = `${persona.name} Pet Talk`;
+  const menu = () => petTalk.menu();
+  const windows = createOrcaWindows({ toDip });
+  const settings = new Settings(join(app.getPath('userData'), 'settings.json'));
+
+  const parts = {
+    settings,
+    pet: new OrcaPet({
+      windows,
+      workArea: () => screen.getPrimaryDisplay().workArea,
+      remembered: { get: () => settings.petPosition, set: (position) => (settings.petPosition = position) },
+    }),
+    chat: new OrcaChat({ running: () => windows.running() }),
+    listener: new Listener({
+      petId: persona.id,
+      heard: (speech) => petTalk.hear(speech),
+      happened: (news) => petTalk.notice(news),
+    }),
+    bubble: new BubbleWindow({
+      persona,
+      focusOrca: () => windows.focus(),
+      on: { click: () => petTalk.click(), close: () => petTalk.close(), send: (draft) => petTalk.send(draft) },
+    }),
+    gear: new GearWindow({ label: labels.settings, language: persona.language, menu }),
+    tray: new PetTray({ name, menu }),
+    voice: new Voice({ folder: voiceFolder, player: new PagePlayer(), isMicrophoneOn }),
+    loginItem: new LoginItem({ persona, app, showError: (message) => dialog.showErrorBox(name, message) }),
+    owner: {
+      // A computer left on at night has nobody to remind.
+      isHere: () => !windows.isDisplayAsleep() && !['idle', 'locked'].includes(powerMonitor.getSystemIdleState(AWAY_SECONDS)),
+      pointer: () => screen.getCursorScreenPoint(),
+    },
+    clock: {
+      now: Date.now,
+      every: (/** @type {number} */ ms, /** @type {() => void} */ run) => {
+        const timer = setInterval(run, ms);
+        return () => clearInterval(timer);
+      },
+    },
+    quit: () => app.quit(),
+  };
+  return parts;
+}
+
+/** From the pixels the system counts in to Electron's coordinates. macOS uses the same ones. @param {Rect} rect @returns {Rect} */
+function toDip(rect) {
+  const { x, y, width, height } = rect;
+  if (process.platform === 'win32') return screen.screenToDipRect(null, rect);
+  if (process.platform !== 'linux') return rect;
+  const from = screen.screenToDipPoint({ x, y });
+  const to = screen.screenToDipPoint({ x: x + width, y: y + height });
+  return { ...from, width: to.x - from.x, height: to.y - from.y };
+}

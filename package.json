@@ -1,0 +1,30 @@
+{
+  "name": "orca-pet-talk",
+  "version": "3.0.0",
+  "description": "Speech bubbles for the pet in Orca, written by the agents that are working. macOS, Windows and Linux.",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "main": "app/main.js",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "electron . --ozone-platform=x11 --character characters/mochi",
+    "test": "node --test \"test/*.test.js\"",
+    "check": "tsc -p jsconfig.json"
+  },
+  "dependencies": {
+    "koffi": "^3.5.1"
+  },
+  "devDependencies": {
+    "@electron/packager": "^20.0.0",
+    "@types/node": "^24.0.0",
+    "electron": "45.8.2",
+    "typescript": "^5.9.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ohm41321/orca-pet-talk.git"
+  }
+}

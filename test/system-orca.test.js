@@ -1,0 +1,264 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { after, beforeEach, test } from 'node:test';
+import { LABELS } from '../core/labels.js';
+import { OrcaChat, commandOf } from '../system/orca-chat.js';
+import { OrcaPet } from '../system/orca-pet.js';
+import { orcaData } from '../system/paths.js';
+
+/** @import { TestContext } from 'node:test' */
+/** @import { Rect } from '../core/placement.js' */
+/** @import { OrcaWindows } from '../system/orca-window.js' */
+
+const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pet-home-')));
+process.env.HOME = process.env.USERPROFILE = home;
+process.env.APPDATA = path.join(home, 'AppData');
+process.env.XDG_CONFIG_HOME = path.join(home, 'config');
+const levels = path.join(orcaData(), 'Local Storage', 'leveldb');
+
+beforeEach(() => {
+  fs.rmSync(orcaData(), { recursive: true, force: true, maxRetries: 10 });
+  fs.mkdirSync(levels, { recursive: true });
+});
+after(() => fs.rmSync(home, { recursive: true, force: true, maxRetries: 10 }));
+
+// The pet
+
+const window = { x: 100, y: 50, width: 1000, height: 800 };
+const workArea = { x: 0, y: 25, width: 1400, height: 900 };
+
+/** @param {Partial<{ above: Rect[], canSee: boolean, isShown: boolean, isRunning: boolean, last: { x: number, y: number } }>} [state] */
+function petIn(state = {}) {
+  const orca = { pid: 1, exe: '/Orca' };
+  /** @type {OrcaWindows} */
+  const windows = {
+    find: () => (state.canSee !== false && state.isShown !== false ? { window, above: state.above ?? [], ...orca } : null),
+    get canSee() {
+      return state.canSee !== false;
+    },
+    running: () => (state.isRunning !== false ? orca : null),
+    isDisplayAsleep: () => false,
+    focus() {},
+  };
+  /** @type {{ x: number, y: number }[]} */
+  const saved = [];
+  const remembered = { get: () => state.last ?? null, set: (/** @type {{ x: number, y: number }} */ position) => saved.push(position) };
+  return { pet: new OrcaPet({ windows, workArea: () => workArea, remembered }), saved, state };
+}
+
+/** Orca's settings. The database stays open as in a running Orca, so changes wait in the -wal file. @param {TestContext} t */
+function settingsOf(t, profile = 'local-default') {
+  const folder = path.join(orcaData(), 'profiles', profile);
+  fs.mkdirSync(folder, { recursive: true });
+  const db = new DatabaseSync(path.join(folder, 'profile-state.db'));
+  t.after(() => db.isOpen && db.close());
+  db.exec('PRAGMA journal_mode = WAL; CREATE TABLE profile_state_documents (domain TEXT PRIMARY KEY, payload TEXT)');
+  const statement = db.prepare('INSERT OR REPLACE INTO profile_state_documents VALUES (?, ?)');
+  return { db, save: (/** @type {string} */ domain, /** @type {object} */ payload) => statement.run(domain, JSON.stringify(payload)) };
+}
+
+/** @param {string} file @param {number} x @param {number} y */
+function savePosition(file, x, y) {
+  fs.appendFileSync(path.join(levels, file), `\0\u0001pet-overlay-position\u0017\u0001{"x":${x},"y":${y}}\u0001`);
+}
+
+test('without any of its files Orca has the pet at its own size in the corner', () => {
+  fs.rmSync(orcaData(), { recursive: true });
+  const { pet } = petIn();
+  assert.deepEqual(pet.onScreen(), { window, pet: { x: 856, y: 654, width: 180, height: 180 }, exact: true });
+});
+
+test('size, zoom and position come from Orca and follow every change', (t) => {
+  const { save } = settingsOf(t);
+  save('ui', { petSize: 200, petVisible: true, uiZoomLevel: 0 });
+  save('settings', { experimentalPet: true });
+  savePosition('000003.log', 10, 40);
+  const { pet, saved } = petIn();
+  assert.deepEqual(pet.onScreen()?.pet, { x: 110, y: 90, width: 200, height: 200 });
+  pet.onScreen();
+  assert.deepEqual(saved, [{ x: 10, y: 40 }], 'files that did not change are not read again');
+  save('ui', { petSize: 100, uiZoomLevel: 1 });
+  savePosition('000003.log', 50, 60);
+  assert.deepEqual(pet.onScreen()?.pet, { x: 160, y: 122, width: 120, height: 120 });
+  assert.deepEqual(saved.at(-1), { x: 50, y: 60 });
+});
+
+test('there is no pet when it is hidden or switched off', (t) => {
+  const { save } = settingsOf(t);
+  save('ui', { petVisible: false });
+  save('settings', { experimentalPet: true });
+  const { pet } = petIn();
+  assert.equal(pet.onScreen(), null);
+  save('ui', { petVisible: true });
+  assert.ok(pet.onScreen());
+  save('settings', {});
+  assert.equal(pet.onScreen(), null, 'the pet is an experiment that is off by default');
+});
+
+test('the profile in use counts', (t) => {
+  settingsOf(t).save('ui', { petSize: 100 });
+  settingsOf(t, 'work').save('ui', { petSize: 300 });
+  const { pet } = petIn();
+  assert.equal(pet.onScreen()?.pet.width, 100);
+  fs.writeFileSync(path.join(orcaData(), 'orca-profile-index.json'), JSON.stringify({ activeProfileId: 'work' }));
+  assert.equal(pet.onScreen()?.pet.width, 300);
+});
+
+test('the newest log is ahead of older ones and of the tables', () => {
+  savePosition('000005.ldb', 1, 1);
+  const { pet, saved } = petIn();
+  pet.onScreen();
+  savePosition('000004.log', 2, 2);
+  pet.onScreen();
+  savePosition('000006.log', 3, 3);
+  pet.onScreen();
+  fs.writeFileSync(path.join(levels, '000007.log'), 'nothing about the pet');
+  pet.onScreen();
+  assert.deepEqual(saved, [1, 2, 3, 3].map((at) => ({ x: at, y: at })));
+});
+
+test('files that cannot be read leave the last values', (t) => {
+  const { db, save } = settingsOf(t);
+  save('ui', { petSize: 200 });
+  savePosition('000003.log', 10, 20);
+  const { pet } = petIn();
+  const before = pet.onScreen();
+  assert.equal(before?.pet.width, 200);
+  db.close();
+  fs.writeFileSync(path.join(orcaData(), 'profiles', 'local-default', 'profile-state.db'), 'not a database');
+  fs.mkdirSync(path.join(levels, '000009.log'));
+  assert.deepEqual(pet.onScreen(), before);
+});
+
+test('the remembered position helps out when Orca\'s files say nothing', () => {
+  const { pet } = petIn({ last: { x: 5, y: 46 } });
+  assert.deepEqual(pet.onScreen()?.pet, { x: 105, y: 96, width: 180, height: 180 });
+});
+
+test('a window in front hides the pet once it reaches into the box', () => {
+  savePosition('000003.log', 0, 40); // the pet's box is 100,90 to 280,270
+  const { pet, state } = petIn();
+  state.above = [{ x: 260, y: 50, width: 500, height: 500 }, { x: 0, y: 250, width: 900, height: 90 }];
+  assert.ok(pet.onScreen(), 'they only touch its empty edge');
+  state.above = [{ x: 259, y: 50, width: 500, height: 500 }];
+  assert.equal(pet.onScreen(), null);
+});
+
+test('where windows cannot be seen a running Orca is taken to fill the screen', () => {
+  const { pet, state } = petIn({ canSee: false, last: { x: 10, y: 40 } });
+  assert.deepEqual(pet.onScreen(), { window: workArea, pet: { x: 10, y: 65, width: 180, height: 180 }, exact: false });
+  state.isRunning = false;
+  assert.equal(pet.onScreen(), null);
+  assert.equal(petIn({ isShown: false }).pet.onScreen(), null, 'a window that could be seen and is not there is minimised');
+});
+
+// The chat
+
+const labels = LABELS.en;
+const chat = 'chat-0123456789';
+
+test('a session leads to the Orca chat that used it last', () => {
+  const chats = new OrcaChat({ running: () => null });
+  assert.equal(chats.idOfSession('claude-1'), null, 'there is no database');
+  const db = new DatabaseSync(path.join(orcaData(), 'agent-session-domain.db'));
+  try {
+    db.exec('CREATE TABLE agent_session_records (session_id TEXT, record_json TEXT)');
+    /** @param {string} id @param {number} updatedAt @param {...object} handles */
+    const add = (id, updatedAt, ...handles) => db.prepare('INSERT INTO agent_session_records VALUES (?, ?)')
+      .run(id, JSON.stringify({ updatedAt, providerHandleChain: handles.map((handle) => ({ handle })) }));
+    add('chat-newest', 3, { sessionId: 'claude-0' }, { sessionId: 'claude-1' });
+    add('chat-older', 2, { sessionId: 'claude-1' });
+    add('chat-codex', 1, { threadId: 'codex-1' });
+    add('--not-an-id', 4, { sessionId: 'claude-2' });
+  } finally {
+    db.close();
+  }
+  assert.deepEqual(['claude-1', 'codex-1', 'claude-2', 'claude-3', ''].map((session) => chats.idOfSession(session)),
+    ['chat-newest', 'chat-codex', null, null, null]);
+});
+
+test('Orca\'s command lies next to the program', () => {
+  assert.equal(commandOf('/a/Orca.app/Contents/MacOS/Orca', 'darwin'), '/a/Orca.app/Contents/Resources/bin/orca');
+  assert.equal(commandOf('C:\\a b\\Orca\\Orca.exe', 'win32'), 'C:\\a b\\Orca\\resources\\bin\\orca.exe');
+  assert.equal(commandOf('/opt/Orca/orca-ide', 'linux'), '/opt/Orca/resources/bin/orca-ide');
+});
+
+/** A command that writes down what it was called with and gives a prepared answer. An error ends with 1, as in Orca. */
+const FAKE_ORCA = `#!/bin/sh
+cd "$(dirname "$0")" || exit 2
+printf '%s\\0' "$@" > "$2.args"
+env > env.txt
+cat "$2.json" || exit 2
+grep -q '"ok":true' "$2.json"
+`;
+
+/** @param {{ show?: object|string, send?: object|string }} answers */
+function fakeOrca(answers) {
+  const app = path.join(home, 'an app', 'Orca.app', 'Contents', 'MacOS');
+  const exe = path.join(app, 'Orca');
+  const command = commandOf(exe);
+  const bin = path.dirname(command);
+  fs.rmSync(bin, { recursive: true, force: true });
+  fs.mkdirSync(app, { recursive: true });
+  fs.mkdirSync(bin, { recursive: true });
+  fs.writeFileSync(command, FAKE_ORCA, { mode: 0o755 });
+  for (const [name, answer] of Object.entries(answers)) {
+    fs.writeFileSync(path.join(bin, `${name}.json`), typeof answer === 'string' ? answer : JSON.stringify(answer));
+  }
+  const argsOf = (/** @type {string} */ name) => {
+    const file = path.join(bin, `${name}.args`);
+    return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\0').slice(0, -1) : null;
+  };
+  return { chats: new OrcaChat({ running: () => ({ pid: 1, exe }) }), argsOf, env: () => fs.readFileSync(path.join(bin, 'env.txt'), 'utf8') };
+}
+
+const idle = { ok: true, result: { places: [{ state: 'idle' }] } };
+const onPosix = { skip: process.platform === 'win32' && 'the fake command is a shell script' };
+
+test('an answer reaches the command as it was typed, without this program\'s own Orca settings', onPosix, async () => {
+  const ours = { ORCA_TERMINAL_HANDLE: 'x', ELECTRON_RUN_AS_NODE: '1', CLAUDECODE: '1', CLAUDE_CONFIG_DIR: 'x', CODEX_HOME: 'x', NODE_OPTIONS: '--no-warnings', PET_KEEPS: 'this' };
+  Object.assign(process.env, ours);
+  try {
+    const { chats, argsOf, env } = fakeOrca({ show: idle, send: { ok: true, result: { status: 'accepted' } } });
+    const text = '--yes "please"; $(rm x)\nand `this`';
+    assert.deepEqual(await chats.send(text, chat, labels), { kind: 'sent' });
+    assert.deepEqual(argsOf('show'), ['agent', 'show', chat, '--json']);
+    assert.deepEqual(argsOf('send'), ['agent', 'send', '--id', chat, `--text=${text}`, '--json']);
+    const names = env().split('\n').map((line) => line.split('=')[0]);
+    assert.deepEqual(Object.keys(ours).filter((name) => names.includes(name)), ['PET_KEEPS']);
+  } finally {
+    for (const name of Object.keys(ours)) delete process.env[name];
+  }
+});
+
+test('nothing is sent to a chat that waits for a click', onPosix, async () => {
+  for (const state of ['waiting', 'blocked']) {
+    const { chats, argsOf } = fakeOrca({ show: { ok: true, result: { places: [{ state: 'idle' }, { state }] } }, send: idle });
+    assert.deepEqual(await chats.send('yes', chat, labels), { kind: 'blocked' });
+    assert.equal(argsOf('send'), null);
+  }
+});
+
+test('every other answer of the command has a meaning', onPosix, async () => {
+  /** @type {[{ show?: object|string, send?: object|string }, object][]} */
+  const cases = [
+    [{ show: { ok: false, error: { code: 'not_found', message: 'No such chat' } } }, { kind: 'refused', why: 'No such chat' }],
+    [{ show: { ok: false } }, { kind: 'refused', why: labels.unknown }],
+    [{ show: 'Segmentation fault' }, { kind: 'refused', why: labels.noReply }],
+    [{ show: idle, send: { ok: false, error: { code: 'closed', message: 'The chat is closed' } } }, { kind: 'refused', why: 'The chat is closed' }],
+    [{ show: idle, send: { ok: false, error: { code: 'runtime_timeout', message: 'Too slow' } } }, { kind: 'unsure' }],
+    [{ show: idle, send: { ok: true, result: { status: 'queued' } } }, { kind: 'unsure' }],
+    [{ show: idle, send: '' }, { kind: 'unsure' }],
+  ];
+  for (const [answers, outcome] of cases) assert.deepEqual(await fakeOrca(answers).chats.send('yes', chat, labels), outcome);
+});
+
+test('a closed Orca and a missing command refuse instead of failing', async () => {
+  const refused = { kind: 'refused', why: labels.noReply };
+  assert.deepEqual(await new OrcaChat({ running: () => null }).send('yes', chat, labels), refused);
+  const exe = path.join(home, 'nowhere', 'Orca');
+  assert.deepEqual(await new OrcaChat({ running: () => ({ pid: 1, exe }) }).send('yes', chat, labels), refused);
+});

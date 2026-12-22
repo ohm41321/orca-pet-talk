@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'" />
+    <title>Pet</title>
+    <link rel="stylesheet" href="bubble.css" />
+    <script type="module" src="bubble.js"></script>
+  </head>
+  <body>
+    <main id="bubble">
+      <svg class="paper" aria-hidden="true"><path id="outline" /></svg>
+      <svg class="badge" viewBox="-13 -13 26 26" aria-hidden="true">
+        <circle r="12" />
+        <path class="mark happy" d="M0 5.8C-8 .6-6.4-5-3.2-5-1.6-5-.4-4 0-2.9.4-4 1.6-5 3.2-5 6.4-5 8 .6 0 5.8Z" />
+        <path class="mark sulky" d="M-3.4 2.2a2.9 2.9 0 0 1-.5-5.7 3.9 3.9 0 0 1 7.4-.7 3.2 3.2 0 0 1 .3 6.4H2.6L3.1.6H.1l-2 1.6ZM.7 1.5h1.7L1.5 3.6h1.6L-.8 7.6l.7-2.7h-1.7Z" />
+        <path class="mark shocked" d="M-3.9-5.6h2.8l-.4 6.8h-2ZM1.1-5.6h2.8l-.4 6.8h-2ZM-2.5 2.6a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3ZM2.5 2.6a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Z" />
+        <path class="mark thinking" d="M-4.5-1.5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3ZM0-1.5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3ZM4.5-1.5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Z" />
+        <path class="mark worried" d="M0-6.2C2.3-2.9 4.1-.7 4.1 1.7a4.1 4.1 0 0 1-8.2 0C-4.1-.7-2.3-2.9 0-6.2Z" />
+        <path class="mark curious" d="M-3.7-2.3C-3.6-4.6-2-5.8.1-5.8c2.2 0 3.8 1.3 3.8 3.3C3.9-.2 1.3 0 1.3 1.7h-2.4C-1.1-.7 1.4-1 1.4-2.5c0-.8-.5-1.3-1.4-1.3s-1.4.6-1.5 1.5ZM.1 2.7a1.45 1.45 0 1 1 0 2.9 1.45 1.45 0 0 1 0-2.9Z" />
+      </svg>
+      <p id="line" role="status"><span id="speaker" class="spoken"></span><span id="text"></span></p>
+      <form id="form" hidden>
+        <div class="field">
+          <textarea id="field" rows="2"></textarea>
+          <button id="send"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="10" /><path d="M10 15V5.5M6 9.3l4-4 4 4" /></svg></button>
+        </div>
+        <p id="why" role="alert"></p>
+      </form>
+      <footer id="footer">
+        <span class="project"><span id="project-start"></span><span id="project-end"></span></span>
+        <button id="answer"></button>
+        <span id="answer-in-chat"></span>
+        <button id="close"><svg viewBox="0 0 18 16" aria-hidden="true"><path d="m5.7 4.7 6.6 6.6m0-6.6-6.6 6.6" /></svg></button>
+      </footer>
+    </main>
+  </body>
+</html>
