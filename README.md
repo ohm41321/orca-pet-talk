@@ -55,12 +55,24 @@ mochi-say --mood shocked --keep 'Which one should I delete?'
 If the command is not found, `~/.local/bin` is not on your `PATH`; the installer prints the full path to use instead.
 `node uninstall.js` takes everything out again.
 
+### Update
+
+In the same folder, with the pet you use:
+
+```sh
+git pull
+npm install
+node install.js khanom
+```
+
+Your choices in the menu stay as they are.
+
 ## What it does
 
 - **Thoughts, not reports.** The agent says what the pet thinks, with a mood (`happy` `sulky` `shocked` `thinking` `worried`
   `curious`) that colours the bubble.
-- **Important things stay.** A question, trouble, a reminder and any line with `--keep` stay until you answer or press ✕. Other
-  lines go after 8 to 25 seconds, depending on their length.
+- **Important things stay.** A question, trouble, a reminder, the pet's own chat and any line with `--keep` stay until you answer
+  or press ✕. Other lines go after 8 to 25 seconds, depending on their length.
 - **Answer in the bubble.** Click it, type, Enter. The text goes to the chat that spoke; a busy chat reads it after its current
   turn. A question with buttons has to be answered in the chat itself.
 - **Reminders.** A question nobody answered comes back after 10 minutes, then after 15, 20 and 30 more. They wait while you are
@@ -71,7 +83,8 @@ If the command is not found, `~/.local/bin` is not on your `PATH`; the installer
 
 ## A chat now and then
 
-Choose in the menu how often the pet starts a chat by itself: never, or up to 1, 3 or 5 times a day. **It is off until you choose.**
+Choose under "Starts a chat by itself" in the menu how often it may: never, or up to 1, 3 or 5 times a day. **It is off until you
+choose.** When you switch it on, the first line comes right away, so you see what you get. "Talk to Mochi" works either way.
 
 - It picks a moment when you are at the computer, no agent is working, nothing waits for your answer, and no app uses the
   microphone. The chats of a day are hours apart, and one you do not answer is not followed by another. "Take a break" stops them.
