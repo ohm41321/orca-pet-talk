@@ -66,7 +66,7 @@ class OpenQuestions { isEmpty; add(stop); contains(session); replied(session, ca
 class ChatTimes({ saved: { chatDay: ChatDay|null }, random }) { isDue(now, perDay); started(now, perDay); failed(now) }
 
 // core/workday.js           what the agents did lately, in memory
-class Workday { goesOn(session, at); stopped(stop); isQuiet(now) -> boolean; summary(now) -> string[] }
+class Workday { goesOn(session, at); stopped(stop); isQuiet(now) -> boolean; summary(now) -> string[] }   // of the last 12 hours
 
 // core/mind.js              what the pet is told when it thinks for itself
 systemPrompt(persona, manner) -> string;  openerPrompt({ now, work, topic, lately }) -> string

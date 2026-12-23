@@ -15,7 +15,7 @@ const MOST_PROJECTS = 5;
 export class Workday {
   /** When each session at work was last heard of. @type {Map<string, number>} */
   #atWork = new Map();
-  /** @type {Map<string, { finished: number, troubles: number, at: number }>} */
+  /** How the turns of each project ended, one by one: each is forgotten on its own. @type {Map<string, Pick<Stop, 'kind'|'at'>[]>} */
   #projects = new Map();
   #lastNewsAt = -Infinity;
 
@@ -31,8 +31,7 @@ export class Workday {
     this.#lastNewsAt = Math.max(this.#lastNewsAt, at);
     const { name } = projectOf(cwd);
     if (!name) return;
-    const { finished, troubles } = this.#projects.get(name) ?? { finished: 0, troubles: 0 };
-    this.#projects.set(name, { finished: finished + (kind === 'finished' ? 1 : 0), troubles: troubles + (kind === 'trouble' ? 1 : 0), at });
+    this.#projects.set(name, [...recent(this.#projects.get(name) ?? [], at), { kind, at }]);
   }
 
   /** No agent is working and nothing has just come in. @param {number} now */
@@ -44,16 +43,25 @@ export class Workday {
   /** One line for each project, the latest first. For the pet's own head, so in English. @param {number} now */
   summary(now) {
     return [...this.#projects]
-      .filter(([, { at }]) => now - at < REMEMBERED_MS)
-      .sort(([, a], [, b]) => b.at - a.at)
+      .map(([name, stops]) => ({ name, stops: recent(stops, now) }))
+      .filter(({ stops }) => stops.length)
+      .map(({ name, stops }) => ({ name, stops, at: Math.max(...stops.map((stop) => stop.at)) }))
+      .sort((a, b) => b.at - a.at)
       .slice(0, MOST_PROJECTS)
-      .map(([name, { finished, troubles, at }]) => {
+      .map(({ name, stops, at }) => {
+        const count = (/** @type {Stop['kind']} */ kind) => stops.filter((stop) => stop.kind === kind).length;
+        const [finished, troubles] = [count('finished'), count('trouble')];
         const parts = [];
         if (finished) parts.push(`${finished} finished ${finished === 1 ? 'reply' : 'replies'}`);
         if (troubles) parts.push(`ran into trouble ${troubles === 1 ? 'once' : `${troubles} times`}`);
         return `- ${name}: ${[...parts, `last heard of ${ago(now - at)}`].join(', ')}`;
       });
   }
+}
+
+/** @template {{ at: number }} T @param {T[]} stops @param {number} now */
+function recent(stops, now) {
+  return stops.filter(({ at }) => now - at < REMEMBERED_MS);
 }
 
 /** @param {number} ms */
