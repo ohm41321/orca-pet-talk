@@ -80,8 +80,8 @@ To [update, change or remove it](#update-change-or-remove), see below.
   or press ✕. Other lines go after 8 to 25 seconds, depending on their length.
 - **Answers go to the chat that spoke.** A busy chat reads yours after its current turn. A question with buttons has to be answered in
   the chat itself.
-- **Reminders.** A question nobody answered comes back after 10 minutes, then after 15, 20 and 30 more. They wait while you are
-  away.
+- **Reminders.** A question the app finds in your agent's chat comes back while you have not answered it: after 10 minutes, then
+  after 15, 20 and 30 more. Reminders wait while you are away. What the pet asks in its own words is not repeated.
 - **Talk to it.** "Talk to Mochi" in the menu opens a chat with the pet itself. It can also start one, if you switch that on.
 - **It feels your hand.** Click the pet, and it brings back the newest question you have not answered; click again for the one before
   it. Questions can be opened like that for a day. With no other one open, and for a drag, it says one of its `poked` or `dragged`

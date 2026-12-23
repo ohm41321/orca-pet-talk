@@ -51,12 +51,16 @@ jobs:
         env: { GH_TOKEN: '${{ github.token }}' }
         run: gh release download --repo stablyai/orca --pattern '${{ matrix.asset }}' --dir orca-setup
 
-      - name: Linux
+      # Well under a minute. A step of its own with a limit, because a job once hung, most likely here, until its 25 minutes were over.
+      - name: Linux packages
         if: runner.os == 'Linux'
+        timeout-minutes: 5
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq ./orca-setup/*.deb xvfb openbox picom dbus-x11 xdotool imagemagick fonts-noto-core >/dev/null
-          sh test/live/linux.sh
+      - name: Linux
+        if: runner.os == 'Linux'
+        run: sh test/live/linux.sh
       - name: Windows
         if: runner.os == 'Windows'
         shell: pwsh
