@@ -1,19 +1,25 @@
 # Orca Pet Talk
 
 [![test](https://github.com/ohm41321/orca-pet-talk/actions/workflows/test.yml/badge.svg)](https://github.com/ohm41321/orca-pet-talk/actions/workflows/test.yml)
+[![release](https://img.shields.io/github/v/release/ohm41321/orca-pet-talk?color=1c2145&sort=semver)](https://github.com/ohm41321/orca-pet-talk/releases/latest)
 ![macOS, Windows, Linux](https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-1c2145)
 [![MIT](https://img.shields.io/badge/license-MIT-1c2145)](LICENSE)
 
 [ภาษาไทย](README.th.md)
 
-**Your pet in [Orca](https://github.com/stablyai/orca) gets a voice of its own.** A speech bubble shows what the pet thinks
-about the work, and you can answer right in it.
+**Your pet in [Orca](https://github.com/stablyai/orca) gets a voice of its own.** While Claude Code or Codex works for you, the pet
+says what it thinks in a speech bubble, and you can answer right in it.
 
-![A pet in Orca with a speech bubble](docs/bubble.png)
+![Mochi, a pet in Orca, worries in its bubble: "Those photos have no backup. Shall we really delete them?" The owner clicks the bubble and types "Keep them in the archive!". The answer arrives in the chat, the agent moves the photos, and Mochi says: "Phew. I was about to hide them under my shirt."](docs/demo.gif)
 
-The words come from the agent that is already working for you: Claude Code and Codex learn to think as your pet and call
-`mochi-say '...'` when it has something to say. Orca is not modified. No extra model is called and nothing else leaves your
-machine, unless you [talk to the pet or let it start a chat](#a-chat-now-and-then).
+*Orca, Claude Code and this app, recorded on Linux. The agent's words were scripted for the recording, and the waiting is cut out.*
+
+- **Thoughts, not reports.** A hunch, a worry, a joke: something to smile at, and a feeling for how the work is going.
+- **Question reminders.** When the app detects a question in your agent's chat, it reminds you if you haven't answered.
+- **Answer where you look.** Click the bubble, type, Enter. It goes to the chat that asked.
+- **Your character.** A name and a few sentences are enough. English and Thai examples are included.
+- **No extra model.** The words come from the agent that is already working. Orca is not modified, and nothing else leaves your
+  machine, unless you [talk to the pet or let it start a chat](#a-chat-now-and-then).
 
 **Are you an agent, asked to set this up? Follow [SETUP.md](https://raw.githubusercontent.com/ohm41321/orca-pet-talk/main/SETUP.md).**
 
@@ -63,39 +69,17 @@ mochi-say --mood shocked --keep 'Which one should I delete?'
 ```
 
 If the command is not found, `~/.local/bin` is not on your `PATH`; the installer prints the full path to use instead.
-`node uninstall.js` takes everything out again.
-
-### Update
-
-In the same folder:
-
-```sh
-git pull
-npm install
-```
-
-Then install the pet you have again: `node install.js mochi`, `node install.js khanom`, or the name of your own. Your choices in its
-menu stay as they are.
-
-### Change to another pet
-
-There is one pet at a time. With another name than that of the pet you have, the installer stops, changes nothing and tells you which
-one is there. To take it out for the new one, together with **what you chose in its menu**, add `--replace`:
-
-```sh
-node install.js khanom --replace
-```
-
-Files in `pets/` and `characters/` are never deleted.
+To [update, change or remove it](#update-change-or-remove), see below.
 
 ## What it does
 
-- **Thoughts, not reports.** The agent says what the pet thinks, with a mood (`happy` `sulky` `shocked` `thinking` `worried`
-  `curious`) that colours the bubble.
+![Six bubbles, one for each mood: happy, sulky, shocked, thinking, worried, curious](docs/moods.png)
+
+- **Six moods.** `happy` `sulky` `shocked` `thinking` `worried` `curious`: the agent picks one that fits, and it colours the bubble.
 - **Important things stay.** A question, trouble, a reminder, the pet's own chat and any line with `--keep` stay until you answer
   or press ✕. Other lines go after 8 to 25 seconds, depending on their length.
-- **Answer in the bubble.** Click it, type, Enter. The text goes to the chat that spoke; a busy chat reads it after its current
-  turn. A question with buttons has to be answered in the chat itself.
+- **Answers go to the chat that spoke.** A busy chat reads yours after its current turn. A question with buttons has to be answered in
+  the chat itself.
 - **Reminders.** A question nobody answered comes back after 10 minutes, then after 15, 20 and 30 more. They wait while you are
   away.
 - **Talk to it.** "Talk to Mochi" in the menu opens a chat with the pet itself. It can also start one, if you switch that on.
@@ -104,32 +88,6 @@ Files in `pets/` and `characters/` are never deleted.
   lines; what was on screen comes back after that. While you drag it, the bubble stays on its head.
 - **One menu.** Point at the pet and click the gear at its feet, or use the cat in the menu bar or system tray: a chat, a test
   line, a break, open at login, and the voice if you have added one.
-
-## A chat now and then
-
-Choose under "Starts a chat by itself" in the menu how often it may: never, or up to 1, 3 or 5 times a day. **It is off until you
-choose.** When you switch it on, the first line comes right away, so you see what you get. "Talk to Mochi" works either way.
-
-**The first time, a window asks whether the pet may use Claude**, and says what is sent and that it counts towards your plan. Nothing
-goes to Claude before you allow it, also when a character comes with chats switched on: then the pet asks in its bubble first. After a
-no it does not ask again by itself. "Chats may use Claude" in the menu changes your answer at any time. Once it is off,
-nothing new is asked, and an answer that was still on its way is not shown.
-
-- It picks a moment when you are at the computer, no agent is working, nothing waits for your answer, and no app uses the
-  microphone. The chats of a day are hours apart, and one you do not answer is not followed by another. "Take a break" stops them.
-- Answer in the bubble and it answers back. It remembers the chat until you close the bubble, and nothing after that.
-- It has no tools: it cannot see your screen, files or chats, and cannot do any work.
-
-This part needs Claude Code; everything else also works with Codex alone. For each line of such a chat, whoever began it, the app
-asks Claude in the background, **with the account you are logged in with, so it counts towards your plan**: its Sonnet model, less
-than a thousand tokens a line. API keys in the environment are not used. No chat appears in Orca and no session is saved. What is
-sent: the pet's system prompt, the time, this chat, the last few openers, and for the projects of the last twelve hours their
-folder names, how many replies were finished or failed, and when. **Projects you work on with Codex are among them**, so their folder
-names go to Claude too. Claude Code itself adds the path of the app's folder, which has your user name in it, your system and your
-shell. If Claude does not answer, the pet tries again an hour later, at most three times a day.
-
-`"chatsPerDay": 3` in a `character.json` asks for this from the start: the pet offers it, and it begins once you allow it. From then on
-the menu decides, also when the number in the file changes.
 
 ## Your own pet, with your own system prompt
 
@@ -183,6 +141,32 @@ You can also put recordings into the
 character's `voice/` folder by hand (`finished-1.m4a`, `question-1.mp3`, `reminder-1.wav`, ...). The pet keeps quiet while an app
 uses the microphone, while the screen is locked, and after half an hour without a touch of mouse or keyboard.
 
+## A chat now and then
+
+Choose under "Starts a chat by itself" in the menu how often it may: never, or up to 1, 3 or 5 times a day. **It is off until you
+choose.** When you switch it on, the first line comes right away, so you see what you get. "Talk to Mochi" works either way.
+
+**The first time, a window asks whether the pet may use Claude**, and says what is sent and that it counts towards your plan. Nothing
+goes to Claude before you allow it, also when a character comes with chats switched on: then the pet asks in its bubble first. After a
+no it does not ask again by itself. "Chats may use Claude" in the menu changes your answer at any time. Once it is off,
+nothing new is asked, and an answer that was still on its way is not shown.
+
+- It picks a moment when you are at the computer, no agent is working, nothing waits for your answer, and no app uses the
+  microphone. The chats of a day are hours apart, and one you do not answer is not followed by another. "Take a break" stops them.
+- Answer in the bubble and it answers back. It remembers the chat until you close the bubble, and nothing after that.
+- It has no tools: it cannot see your screen, files or chats, and cannot do any work.
+
+This part needs Claude Code; everything else also works with Codex alone. For each line of such a chat, whoever began it, the app
+asks Claude in the background, **with the account you are logged in with, so it counts towards your plan**: its Sonnet model, less
+than a thousand tokens a line. API keys in the environment are not used. No chat appears in Orca and no session is saved. What is
+sent: the pet's system prompt, the time, this chat, the last few openers, and for the projects of the last twelve hours their
+folder names, how many replies were finished or failed, and when. **Projects you work on with Codex are among them**, so their folder
+names go to Claude too. Claude Code itself adds the path of the app's folder, which has your user name in it, your system and your
+shell. If Claude does not answer, the pet tries again an hour later, at most three times a day.
+
+`"chatsPerDay": 3` in a `character.json` asks for this from the start: the pet offers it, and it begins once you allow it. From then on
+the menu decides, also when the number in the file changes.
+
 ## Systems
 
 | | Bubble sits on the pet | Notes |
@@ -195,6 +179,42 @@ uses the microphone, while the screen is locked, and after half an hour without 
 Every change is tested on all three systems next to the newest real Orca, and again every week, because Orca has no interface for
 its pet: this app reads the pet's place and size from Orca's own files. **An Orca update can change them**; the bubble may then
 appear in the wrong place until this app is updated.
+
+One thing no test can see: the window that asks about Claude has been looked at by a person on macOS only. If you use Windows or
+Linux, [tell us how it looks](https://github.com/ohm41321/orca-pet-talk/issues).
+
+## Update, change or remove
+
+### Update
+
+In the same folder:
+
+```sh
+git pull
+npm install
+```
+
+Then install the pet you have again: `node install.js mochi`, `node install.js khanom`, or the name of your own. Your choices in its
+menu stay as they are.
+
+### Change to another pet
+
+There is one pet at a time. With another name than that of the pet you have, the installer stops, changes nothing and tells you which
+one is there. To take it out for the new one, together with **what you chose in its menu**, add `--replace`:
+
+```sh
+node install.js khanom --replace
+```
+
+Files in `pets/` and `characters/` are never deleted.
+
+### Remove
+
+```sh
+node uninstall.js
+```
+
+It takes out everything the installer added, and what you chose in the pet's menu.
 
 ## What the installer changes
 
@@ -221,8 +241,12 @@ If Claude asks for permission before every line, allow the command in `~/.claude
 - An answer goes through Orca's own command, `orca agent send`. Orca queues messages behind an open question or permission box,
   so an answer to such a chat is held back with a note.
 
-[DESIGN.md](DESIGN.md) describes the modules. `npm test` runs the tests and `npm run check` the type check. Ideas and fixes are
-welcome.
+[DESIGN.md](DESIGN.md) describes the modules. `npm test` runs the tests and `npm run check` the type check.
+
+## Join in
+
+Something does not work, or you have an idea? [Open an issue](https://github.com/ohm41321/orca-pet-talk/issues). Fixes are welcome too.
+And if you made a pet with a character worth meeting, show us its best line.
 
 ## License
 
