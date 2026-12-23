@@ -13,7 +13,8 @@ Cloning the repository to read it is fine.
   or imported there; this project can do neither.
 - **Tools.** `git --version`, and `node --version` with 22.13 or newer. If something is missing, say so and ask before you install it.
 - **A pet that is there already.** Look for `~/.claude/*-pet.md` and for a line like `<!-- mochi-pet:start -->` in
-  `~/.codex/AGENTS.md`. There is one pet at a time: a new one takes the old one out. Tell the user its name.
+  `~/.codex/AGENTS.md`. There is one pet at a time. Tell the user its name, and ask whether they want to keep it, or have the new one
+  in its place: that also deletes what they chose in the old one's menu.
 
 ## 2. Ask once
 
@@ -92,7 +93,9 @@ Compares bugs to weather. Speaks once at the end of a task, and earlier only whe
 node install.js poko
 ```
 
-A mistake in the two files is named and nothing is changed. When it is done it prints the command to try. Use exactly that one:
+A mistake in the two files is named and nothing is changed. If it says that another pet is installed, nothing was changed either: add
+`--replace` only when the user has agreed to lose that one and what they chose in its menu. When it is done it prints the command to
+try. Use exactly that one:
 
 ```sh
 poko-say --keep 'Evening, captain. Is my lamp bright enough?'

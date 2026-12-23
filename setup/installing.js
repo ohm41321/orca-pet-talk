@@ -16,14 +16,16 @@ const LONG = 4000;
 
 const template = path.join(import.meta.dirname, '..', 'agent', 'rules.md');
 
-/** @param {{ character: string, starts: boolean, build: typeof import('./build.js').buildApp }} wish */
-export async function installPet({ character, starts, build }) {
+/** @param {{ character: string, starts: boolean, replaces?: boolean, build: typeof import('./build.js').buildApp }} wish
+ *    `replaces`: another pet that is installed may be taken out for this one */
+export async function installPet({ character, starts, replaces = false, build }) {
   const folder = findCharacter(character);
   const { persona, manner } = readCharacter(folder);
   const { id, name } = persona;
   const app = appOf(persona);
   // One pet at a time: two would both answer to every chat.
   const others = findPets().filter((each) => each !== id);
+  if (others.length && !replaces) throw new SetupError(inThePlaceOf(others, persona, character));
   const { command, powershell, typed } = commandOf(id);
   const rules = fillRules(fs.readFileSync(template, 'utf8'), {
     name,
@@ -72,6 +74,15 @@ export async function installPet({ character, starts, build }) {
   }
   console.log(`Chats started from now on know ${name}. If Claude asks before every line, allow this in ~/.claude/settings.json:`);
   console.log(`  "permissions": { "allow": [${JSON.stringify(`Bash(${command}:*)`)}] }`);
+}
+
+/** Whoever copies a line from a guide may not know that it takes a pet out. @param {string[]} others @param {{ id: string }} pet @param {string} given */
+function inThePlaceOf(others, { id }, given) {
+  const argument = /^[\w./-]+$/.test(given) ? given : `"${given}"`;
+  return `Nothing was installed or changed. There is one pet at a time, and this one is installed: ${others.join(', ')}
+To update it, install that one again instead of ${id}.
+To have ${id} in its place, run this. It also deletes what you chose in the menu of ${others.join(', ')}:
+  node install.js ${argument} --replace`;
 }
 
 /**

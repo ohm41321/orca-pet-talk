@@ -33,11 +33,21 @@ pet ของฉัน: <ชื่อ ภาษาที่พูด และ s
 git clone https://github.com/ohm41321/orca-pet-talk.git
 cd orca-pet-talk
 npm install
-node install.js khanom     # ขนม พูดไทย
-node install.js            # หรือ Mochi พูดอังกฤษ
 ```
 
-ใช้คำสั่งเดียวกันทั้ง macOS, Windows และ Linux แชตที่เปิดหลังจากนี้จะรู้จัก pet เอง ลองได้ด้วย:
+แล้วเลือกติดตั้ง pet **ตัวเดียว** ขนมพูดไทย:
+
+```sh
+node install.js khanom
+```
+
+หรือ Mochi พูดอังกฤษ คำสั่งของ Mochi คือ `mochi-say`:
+
+```sh
+node install.js mochi
+```
+
+ใช้คำสั่งเดียวกันทั้ง macOS, Windows และ Linux แชตที่เปิดหลังจากนี้จะรู้จัก pet เอง ถ้าติดตั้งขนม ลองได้ด้วย:
 
 ```sh
 khanom-say 'สวัสดี!'
@@ -48,13 +58,24 @@ khanom-say --mood shocked --keep 'จะให้ลบอันไหนดี?
 
 ### อัปเดต
 
-รันในโฟลเดอร์เดิม ใส่ชื่อ pet ที่ใช้อยู่ ค่าที่เลือกไว้ในเมนูยังอยู่ครบ:
+รันในโฟลเดอร์เดิม:
 
 ```sh
 git pull
 npm install
-node install.js khanom
 ```
+
+แล้วติดตั้ง pet ตัวที่ใช้อยู่ซ้ำอีกครั้ง: `node install.js khanom`, `node install.js mochi` หรือชื่อ pet ของคุณเอง ค่าที่เลือกไว้ในเมนูยังอยู่ครบ
+
+### เปลี่ยนไปใช้ pet ตัวอื่น
+
+มี pet ได้ทีละตัว ถ้าใส่ชื่อที่ไม่ใช่ตัวที่ใช้อยู่ ตัวติดตั้งจะหยุดโดยไม่แก้อะไร และบอกว่าตอนนี้มีตัวไหนอยู่ ถ้าต้องการเอาตัวเดิมออก **รวมทั้งค่าที่เลือกไว้ในเมนูของมัน** ให้เติม `--replace`:
+
+```sh
+node install.js khanom --replace
+```
+
+ไฟล์ใน `pets/` และ `characters/` ไม่ถูกลบ
 
 ## ทำอะไรได้
 

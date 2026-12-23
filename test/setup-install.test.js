@@ -38,9 +38,11 @@ function fakeApp(app, { id, name }, { isSwift = false } = {}) {
   return app;
 }
 
-/** @param {Parameters<typeof installPet>[0]['build']} [build] */
-const install = (/** @type {string} */ folder, build = async ({ persona, work }) => fakeApp(path.join(work, 'built'), persona)) =>
-  installPet({ character: folder, starts: false, build });
+/** @param {Parameters<typeof installPet>[0]['build']} [build] @param {boolean} [replaces] */
+const install = (/** @type {string} */ folder, build = async ({ persona, work }) => fakeApp(path.join(work, 'built'), persona), replaces) =>
+  installPet({ character: folder, starts: false, replaces, build });
+/** Takes out the pet that is there. */
+const replace = (/** @type {string} */ folder) => install(folder, undefined, true);
 
 /** @param {string[]} args */
 const uninstall = (...args) => spawnSync(process.execPath, [path.join(project, 'uninstall.js'), ...args], { encoding: 'utf8' });
@@ -112,7 +114,7 @@ test('there is one pet at a time', async (t) => {
   const { at } = homeWithAgents(t);
   const [first, second] = [{ id: newId(), name: 'Mochi' }, { id: newId(), name: 'ขนม' }];
   await install(character(at('a'), first));
-  await install(character(at('b'), second));
+  await replace(character(at('b'), second));
   assert.deepEqual(findPets(), [second.id]);
   assert.ok(!Object.keys(snapshot(at())).some((file) => file.includes(first.id)));
   assert.ok(!fs.readFileSync(at('.codex', 'AGENTS.md'), 'utf8').includes(first.id));
@@ -121,9 +123,52 @@ test('there is one pet at a time', async (t) => {
   for (const name of ['khanom', 'Khanom']) await install(character(at('b'), { id: second.id, name }));
   const third = { id: newId(), name: 'Khanom' };
   if (isMac) assert.deepEqual(fs.readdirSync(at('Applications')), ['Khanom Pet Talk.app']);
-  await install(character(at('c'), third));
+  await replace(character(at('c'), third));
   assert.deepEqual(findPets(), [third.id]);
   if (isMac) assert.deepEqual(fs.readdirSync(at('Applications')), ['Khanom Pet Talk.app']);
+});
+
+test('another pet and what was chosen in its menu are only taken out when asked to', async (t) => {
+  const { at } = homeWithAgents(t);
+  const [first, second] = [{ id: newId(), name: 'Mochi' }, { id: newId(), name: 'Khanom' }];
+  await install(character(at('a'), first));
+  const choices = path.join(settings(), `${first.id}-pet-talk`, 'settings.json');
+  fs.mkdirSync(path.dirname(choices), { recursive: true });
+  fs.writeFileSync(choices, '{"quiet":true}');
+  const other = character(at('my other pet'), second);
+  const before = snapshot(at());
+  let builds = 0;
+  await assert.rejects(install(other, async () => assert.fail(`build ${(builds += 1)}`)), (/** @type {Error} */ error) => {
+    assert.equal(error.name, 'SetupError');
+    assert.match(error.message, /^Nothing was installed or changed\./);
+    assert.ok(error.message.includes(`node install.js "${other}" --replace`), error.message);
+    assert.ok(error.message.includes(first.id));
+    return true;
+  });
+  assert.equal(builds, 0);
+  assert.deepEqual(snapshot(at()), before);
+
+  // An update keeps them.
+  await install(at('a'));
+  assert.equal(fs.readFileSync(choices, 'utf8'), '{"quiet":true}');
+
+  await replace(other);
+  assert.deepEqual(findPets(), [second.id]);
+  assert.ok(!fs.existsSync(choices));
+});
+
+test('no block of commands in the guides puts one pet in the place of another', () => {
+  for (const guide of ['SETUP.md', 'README.md', 'README.th.md']) {
+    const blocks = [...fs.readFileSync(path.join(project, guide), 'utf8').matchAll(/```sh\r?\n([^]*?)```/g)].map(([, block]) => block);
+    assert.ok(blocks.some((block) => block.includes('node install.js')), guide);
+    for (const block of blocks) {
+      const pets = [...block.matchAll(/^node install\.js *([a-z][a-z0-9-]*)?/gm)].map(([, id = 'mochi']) => id);
+      assert.ok(pets.length <= 1, `${guide}:\n${block}`);
+      // It is about the pet that was just installed, or stands alone.
+      for (const [, id] of block.matchAll(/^([a-z][a-z0-9-]*)-say /gm)) assert.ok(!pets.length || pets[0] === id, `${guide}:\n${block}`);
+      assert.ok(!(block.includes('git pull') && pets.length), `${guide}: an update names no pet, because the reader may have another one\n${block}`);
+    }
+  }
 });
 
 test('the old Swift version is replaced', { skip: !isMac }, async (t) => {
@@ -131,7 +176,7 @@ test('the old Swift version is replaced', { skip: !isMac }, async (t) => {
   const [old, same] = [{ id: newId(), name: 'Old' }, { id: newId(), name: 'Mochi' }];
   fakeApp(appOf(old), old, { isSwift: true });
   fakeApp(appOf(same), same, { isSwift: true });
-  await install(character(at('a'), same));
+  await replace(character(at('a'), same));
   assert.deepEqual(fs.readdirSync(at('Applications')), ['Mochi Pet Talk.app']);
   assert.ok(fs.existsSync(path.join(resourcesOf(appOf(same)), 'character', 'character.json')));
 });
@@ -145,7 +190,7 @@ test('everything in the way is named before anything is changed', async (t) => {
   fs.writeFileSync(at('.claude', `${pet.id}-pet.md`), '# My own notes\n');
   const folder = character(at('new'), pet);
   const before = snapshot(at());
-  await assert.rejects(install(folder, () => assert.fail('must not be built')), (/** @type {Error} */ error) => {
+  await assert.rejects(install(folder, () => assert.fail('must not be built'), true), (/** @type {Error} */ error) => {
     assert.equal(error.name, 'SetupError');
     for (const part of [`${pet.id}-say: is there already`, `${pet.id}-pet.md: is there already`, 'AGENTS.md: the lines']) assert.ok(error.message.includes(part), part);
     return true;

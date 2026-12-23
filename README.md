@@ -41,11 +41,21 @@ Leave the second line out and the agent asks you. It tells you what it is going 
 git clone https://github.com/ohm41321/orca-pet-talk.git
 cd orca-pet-talk
 npm install
-node install.js            # Mochi, who speaks English
-node install.js khanom     # or Khanom, who speaks Thai
 ```
 
-The same commands work on macOS, Windows and Linux. Chats started from now on know the pet. Try it:
+Then install **one** pet. Mochi speaks English:
+
+```sh
+node install.js mochi
+```
+
+Khanom speaks Thai, and the command is then `khanom-say`:
+
+```sh
+node install.js khanom
+```
+
+The same commands work on macOS, Windows and Linux. Chats started from now on know the pet. Try it, here with Mochi:
 
 ```sh
 mochi-say 'Hello!'
@@ -57,15 +67,26 @@ If the command is not found, `~/.local/bin` is not on your `PATH`; the installer
 
 ### Update
 
-In the same folder, with the pet you use:
+In the same folder:
 
 ```sh
 git pull
 npm install
-node install.js khanom
 ```
 
-Your choices in the menu stay as they are.
+Then install the pet you have again: `node install.js mochi`, `node install.js khanom`, or the name of your own. Your choices in its
+menu stay as they are.
+
+### Change to another pet
+
+There is one pet at a time. With another name than that of the pet you have, the installer stops, changes nothing and tells you which
+one is there. To take it out for the new one, together with **what you chose in its menu**, add `--replace`:
+
+```sh
+node install.js khanom --replace
+```
+
+Files in `pets/` and `characters/` are never deleted.
 
 ## What it does
 
@@ -176,7 +197,7 @@ appear in the wrong place until this app is updated.
 | Command | `~/.local/bin/mochi-say` | `%USERPROFILE%\.local\bin\mochi-say` | `~/.local/bin/mochi-say` |
 
 On every system it also writes `~/.claude/mochi-pet.md` with one import line in `~/.claude/CLAUDE.md`, and a marked block in
-`~/.codex/AGENTS.md`. One pet at a time: installing another character takes the one before out.
+`~/.codex/AGENTS.md`.
 
 If Claude asks for permission before every line, allow the command in `~/.claude/settings.json`:
 

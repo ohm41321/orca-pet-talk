@@ -182,5 +182,8 @@ in Orca. Choices worth knowing:
 | Rules | `~/.claude/<id>-pet.md` and an import line in `~/.claude/CLAUDE.md`; a marked block in `~/.codex/AGENTS.md` | same | same |
 | Settings | Electron's `userData`, `<appData>/<id>-pet-talk/settings.json`: `quiet`, `aloud`, `petPosition`, `chatsPerDay`, `chatDay`; and `mind/system.md`, the prompt of the pet's own chats | same | same |
 
+One pet at a time. `install.js` with another one stops before it builds or changes anything, because taking a pet out deletes its
+settings; `--replace` says that this is wanted.
+
 The character travels inside the app: `character.json`, `persona.md` and `voice/` in `<resources>/character/`. The app answers a
 second start with `--quit` by closing, which is how the installer stops it.
