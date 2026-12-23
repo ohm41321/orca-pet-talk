@@ -76,8 +76,10 @@ function used(t, saved) {
     restarted: () => new Settings(file),
     /** Nothing new can be put into place, as in a folder that cannot be written. */
     block: () => mkdirSync(`${file}.new`),
-    unblock: () => rmSync(`${file}.new`, { recursive: true }),
+    /** The old file cannot be written either. */
     lock: () => chmodSync(file, 0o444),
+    /** Both, because Windows puts nothing in the place of a file that is read-only. */
+    unblock: () => (chmodSync(file, 0o644), rmSync(`${file}.new`, { recursive: true })),
   };
 }
 
@@ -159,7 +161,6 @@ test('a number of chats that cannot be saved, and a yes to the old one that cann
     lock();
     assert.equal(choose(settings), false, 'the owner has to know');
     assert.equal(settings.chatsPerDay, times, 'it holds for now');
-    chmodSync(file, 0o644);
     unblock();
     assert.deepEqual([restarted().mayAskClaude, restarted().chatsPerDay], [true, 5], 'this is what they have to know');
     assert.equal(choose(settings), true, 'chosen again, it is saved');
