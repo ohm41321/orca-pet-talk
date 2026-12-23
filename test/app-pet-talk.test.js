@@ -1,11 +1,16 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import fs, { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { PetTalk } from '../app/pet-talk.js';
+import { Settings } from '../app/settings.js';
 import { ChatTimes } from '../core/chat-times.js';
 import { LABELS } from '../core/labels.js';
 import { readPersona } from '../core/persona.js';
 import { createSpeech } from '../core/speech.js';
+import { codexNews, codexSession } from '../core/transcript.js';
 
 /** @import { Answer, Outcome, Parts, Place } from '../app/pet-talk.js' */
 /** @import { Speech } from '../core/speech.js' */
@@ -24,8 +29,10 @@ const ON_PET = { x: 1250, y: 750 };
 const ON_BUBBLE = { x: 900, y: 600 };
 const AWAY = { x: 10, y: 10 };
 
-/** A pet with a pretended Orca, screen, voice and clock. */
-async function desk({ hasVoice = true, chatsPerDay = 0 } = {}) {
+/** A pet with a pretended Orca, screen, voice and clock. `chatsPerDay` is what the owner chose, `ofCharacter` what the character asks for.
+ * @param {{ hasVoice?: boolean, chatsPerDay?: number|null, ofCharacter?: number, mayAskClaude?: boolean|null,
+ *   kept?: Settings }} [options] `kept` are real settings in a file */
+async function desk({ hasVoice = true, chatsPerDay = 0, ofCharacter = 0, mayAskClaude = true, kept } = {}) {
   let now = START;
   /** What runs, and how often. @type {Map<() => void, number>} */
   const timers = new Map();
@@ -46,6 +53,16 @@ async function desk({ hasVoice = true, chatsPerDay = 0 } = {}) {
     thoughts: [],
     /** @type {(answer: Awaited<ReturnType<Parts['mind']['ask']>>) => void} */
     think: () => {},
+    /** Calls off what was asked last. @type {AbortSignal|undefined} */
+    signal: undefined,
+    /** How often the owner was asked whether the pet may use Claude, and with how many chats a day. @type {number[]} */
+    asked: [],
+    /** @type {(may: boolean) => void} */
+    decide: () => {},
+    /** Whether what the owner agreed to reaches the disk, and what they were told did not. */
+    isSaved: true,
+    /** @type {string[]} */
+    warnings: [],
     isMicrophoneFree: true,
     microphoneLooks: 0,
     looks: 0,
@@ -68,7 +85,17 @@ async function desk({ hasVoice = true, chatsPerDay = 0 } = {}) {
   };
   /** @type {Speech|null} */
   let speech = null;
-  const settings = { quiet: false, aloud: true, chatsPerDay: /** @type {number|null} */ (chatsPerDay), chatDay: null };
+  const chosen = { quiet: false, aloud: true, chatsPerDay, mayAskClaude, chatDay: null };
+  const settings = kept ?? Object.assign(chosen, {
+    chooseChats: (/** @type {number} */ times) => {
+      chosen.chatsPerDay = times;
+      return world.isSaved;
+    },
+    answerAboutClaude: (/** @type {boolean} */ may, times = chosen.chatsPerDay) => {
+      Object.assign(chosen, { mayAskClaude: may, chatsPerDay: times });
+      return world.isSaved;
+    },
+  });
   const loginItem = { isAvailable: true, isOn: false };
   const gear = { isVisible: false };
   /** @type {Parts} */
@@ -85,10 +112,18 @@ async function desk({ hasVoice = true, chatsPerDay = 0 } = {}) {
       }),
     },
     mind: {
-      ask: (prompt) => new Promise((answer) => {
+      ask: (prompt, signal) => new Promise((answer) => {
         world.thoughts.push(prompt);
+        world.signal = signal;
         world.think = answer;
       }),
+    },
+    consent: {
+      ask: (times) => new Promise((answer) => {
+        world.asked.push(times);
+        world.decide = answer;
+      }),
+      tellUnsaved: async (choice) => void world.warnings.push(choice),
     },
     listener: { start: () => world.log.push('listener on'), stop: () => world.log.push('listener off') },
     bubble: {
@@ -132,7 +167,7 @@ async function desk({ hasVoice = true, chatsPerDay = 0 } = {}) {
     random: () => 0,
     quit: () => world.log.push('quit'),
   };
-  const pet = new PetTalk({ persona, parts });
+  const pet = new PetTalk({ persona: { ...persona, chatsPerDay: ofCharacter }, parts });
   await pet.start();
 
   /** @param {string} text @param {Partial<Speech>} [rest] */
@@ -146,12 +181,20 @@ async function desk({ hasVoice = true, chatsPerDay = 0 } = {}) {
   const wait = async (/** @type {number} */ seconds) => {
     const end = now + Math.ceil(seconds * 4) * 250;
     while (now < end) {
-      now += 10;
+      // Nothing happens in between while nothing is followed closely, and some tests wait for days.
+      now += [...timers.values()].every((ms) => ms === 250) ? 250 - ((now - START) % 250) : 10;
       for (const [run, ms] of [...timers]) if ((now - START) % ms === 0) run();
       if (now % 250) continue;
       await null; // a question about the microphone is answered between two ticks
       await null;
       await null;
+    }
+  };
+  /** Four looks a day, half an hour each: long enough for a chat that is due to come. @param {number} days */
+  const daysPass = async (days) => {
+    for (let look = 0; look < days * 4; look += 1) {
+      now += 5.5 * 3_600_000;
+      await wait(30 * 60);
     }
   };
   const choose = (/** @type {string} */ label) => {
@@ -171,7 +214,12 @@ async function desk({ hasVoice = true, chatsPerDay = 0 } = {}) {
     world.think({ kind: 'said', text });
     await wait(0.5);
   };
-  return { pet, parts, thinks, world, settings, loginItem, gear, agentSays, stops, asks, ownerWrites, wait, choose, click, timers };
+  /** The owner answers the question about Claude. @param {boolean} may */
+  const decides = async (may) => {
+    world.decide(may);
+    await wait(0.5);
+  };
+  return { pet, parts, thinks, decides, daysPass, world, settings, loginItem, gear, agentSays, stops, asks, ownerWrites, wait, choose, click, timers };
 }
 
 const question = lines.question.replace('{question}', 'Blue or red?');
@@ -636,7 +684,7 @@ test('the menu shows how things are and changes them', async () => {
   const { pet, world, settings, loginItem, choose, wait } = await desk();
   const shape = () => pet.menu().map(({ label, type, checked }) => [label ?? type, checked]);
   assert.deepEqual(shape(), [
-    ['Talk to Mochi', undefined], [labels.chats, undefined], ['separator', undefined], [labels.voice, true], [labels.rest, false], [labels.test, undefined], [labels.login, false], ['separator', undefined], [labels.quit, undefined],
+    ['Talk to Mochi', undefined], [labels.chats, undefined], [labels.claude, true], ['separator', undefined], [labels.voice, true], [labels.rest, false], [labels.test, undefined], [labels.login, false], ['separator', undefined], [labels.quit, undefined],
   ]);
   choose(labels.login);
   assert.equal(loginItem.isOn, true);
@@ -656,7 +704,7 @@ test('the menu shows how things are and changes them', async () => {
 test('the menu leaves out what is not there', async () => {
   const { pet, loginItem } = await desk({ hasVoice: false });
   loginItem.isAvailable = false;
-  assert.deepEqual(pet.menu().slice(3).map((entry) => entry.label), [labels.rest, labels.test, undefined, labels.quit]);
+  assert.deepEqual(pet.menu().slice(4).map((entry) => entry.label), [labels.rest, labels.test, undefined, labels.quit]);
 });
 
 // The pet's own chat
@@ -886,13 +934,347 @@ test('wanting to talk does not lose what waits for the owner, nor what is being 
 });
 
 test('sent to rest while it thinks, the pet stays silent', async () => {
-  const { world, wait, choose, thinks } = await desk({ chatsPerDay: 3 });
+  const { world, wait, choose, thinks, daysPass } = await desk({ chatsPerDay: 3 });
   await wait(16 * MINUTE);
   assert.equal(world.thoughts.length, 1);
   choose(labels.rest);
   await thinks('happy: Hello!');
   await wait(MINUTE);
   assert.equal(world.shown, null);
+});
+
+// Whether it may use Claude
+
+const chatsChecked = (/** @type {PetTalk} */ pet) => pet.menu()[1].submenu?.find(({ checked }) => checked)?.label;
+const isClaudeOn = (/** @type {PetTalk} */ pet) => pet.menu().find(({ label }) => label === labels.claude)?.checked;
+
+/** Every way to the pet's own chat, up to the question about Claude. */
+const ways = {
+  /** @param {Awaited<ReturnType<typeof desk>>} at */
+  'the owner wants to talk': ({ choose }) => choose('Talk to Mochi'),
+  /** @param {Awaited<ReturnType<typeof desk>>} at */
+  'chosen in the menu': ({ choose }) => choose('Up to 3 a day'),
+  /** @param {Awaited<ReturnType<typeof desk>>} at */
+  'switched on in the menu': ({ choose }) => choose(labels.claude),
+  /** @param {Awaited<ReturnType<typeof desk>>} at */
+  'the character starts chats': async ({ wait, pet, world }) => {
+    await wait(16 * MINUTE);
+    assert.equal(world.shown, labels.offer);
+    pet.click();
+  },
+};
+
+for (const [way, go] of Object.entries(ways)) {
+  test(`nothing goes to Claude before the owner agreed, and never after a no: ${way}`, async () => {
+    const at = await desk({ chatsPerDay: null, ofCharacter: 3, mayAskClaude: null });
+    const { pet, world, settings, wait, decides, choose, daysPass } = at;
+    await go(at);
+    await wait(HOUR);
+    assert.deepEqual([world.asked, world.thoughts, world.shown], [[3], [], null], 'the question is still open');
+    await decides(false);
+    assert.equal(settings.mayAskClaude, false);
+    assert.deepEqual([chatsChecked(pet), isClaudeOn(pet)], ['Never', false]);
+    await daysPass(3);
+    assert.equal(world.shown, null, 'nor is the owner asked again');
+    pet.click();
+    pet.send('Hello?');
+    assert.deepEqual([world.asked, world.thoughts], [[3], []]);
+
+    // It can be thought over.
+    choose('Talk to Mochi');
+    assert.equal(world.asked.length, 2);
+    await decides(true);
+    assert.equal(world.shown, lines.listening);
+    pet.send('Hello!');
+    assert.equal(world.thoughts.length, 1);
+  });
+}
+
+test('the bubble asks before a character starts chats, and closing it says no', async () => {
+  const { pet, world, settings, wait, daysPass } = await desk({ chatsPerDay: null, ofCharacter: 5, mayAskClaude: null });
+  assert.equal(chatsChecked(pet), 'Never', 'the menu shows what really happens');
+  await wait(16 * MINUTE);
+  assert.equal(world.shown, labels.offer);
+  assert.equal(world.canAnswer, false);
+  assert.deepEqual(world.asked, [], 'no window out of nowhere');
+  await daysPass(1);
+  assert.equal(world.shown, labels.offer, 'it waits');
+  pet.close();
+  assert.equal(settings.mayAskClaude, false);
+  await daysPass(3);
+  assert.deepEqual([world.shown, world.asked, world.thoughts], [null, [], []]);
+});
+
+test('a choice from before there was a question counts only once the owner agreed', async () => {
+  const { pet, world, wait, decides, thinks } = await desk({ chatsPerDay: 1, mayAskClaude: null });
+  await wait(16 * MINUTE);
+  pet.click();
+  assert.deepEqual([world.asked, world.thoughts], [[1], []]);
+  await decides(true);
+  assert.equal(chatsChecked(pet), 'Up to 1 a day');
+  assert.equal(world.thoughts.length, 1, 'the owner sees at once what they get');
+  await thinks('happy: Hi!');
+  assert.equal(world.shown, 'Hi!');
+});
+
+test('where nobody chose chats and no character wants them, nobody is asked', async () => {
+  const { world, wait, agentSays, asks, daysPass } = await desk({ chatsPerDay: null, mayAskClaude: null });
+  await daysPass(1);
+  assert.deepEqual([world.shown, world.asked, world.thoughts], [null, [], []]);
+  agentSays('Hello there.');
+  assert.equal(world.shown, 'Hello there.', 'all the rest works without Claude');
+  await wait(9);
+  asks();
+  assert.equal(world.shown, question);
+});
+
+test('work goes before the offer, and the menu or a break ends it', async () => {
+  const { pet, world, settings, wait, choose, agentSays, click, daysPass } = await desk({ chatsPerDay: null, ofCharacter: 3, mayAskClaude: null });
+  await wait(16 * MINUTE);
+  await wait(10);
+  agentSays('The build is red.');
+  await wait(1);
+  assert.equal(world.shown, 'The build is red.');
+  await wait(9);
+  assert.equal(world.shown, labels.offer);
+  await click();
+  assert.equal(world.shown, lines.poked[0]);
+  await wait(6);
+  assert.equal(world.shown, labels.offer);
+  choose(labels.rest);
+  choose(labels.rest);
+  assert.equal(world.shown, null);
+  assert.equal(settings.mayAskClaude, null, 'a break is not a no');
+  await wait(20);
+  assert.equal(world.shown, labels.offer);
+  agentSays('Look here!', { stays: true });
+  await wait(30);
+  assert.equal(world.shown, 'Look here!');
+  choose('Never');
+  pet.close();
+  await daysPass(1);
+  assert.deepEqual([world.shown, world.asked], [null, []], 'also when it waits behind another line');
+});
+
+test('a no in the menu leaves the choice as it was', async () => {
+  const { pet, world, settings, wait, choose, decides } = await desk({ chatsPerDay: null, mayAskClaude: null });
+  choose('Up to 5 a day');
+  assert.deepEqual(world.asked, [5], 'the question names what was chosen');
+  choose('Up to 3 a day');
+  choose('Talk to Mochi');
+  await wait(1);
+  assert.deepEqual(world.asked, [5], 'one question at a time');
+  await decides(false);
+  assert.deepEqual([settings.chatsPerDay, chatsChecked(pet), world.shown], [null, 'Never', null]);
+});
+
+test('a question that could not be asked is not a no, and not a yes', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  const { parts, world, settings, wait, choose } = await desk({ mayAskClaude: null });
+  const { ask } = parts.consent;
+  parts.consent.ask = async () => Promise.reject(new Error('no screen'));
+  choose('Talk to Mochi');
+  await wait(1);
+  assert.deepEqual([settings.mayAskClaude, world.shown, world.thoughts], [null, null, []]);
+  parts.consent.ask = ask;
+  choose('Talk to Mochi');
+  assert.equal(world.asked.length, 1);
+});
+
+test('a window that closes with the app is not a no', async () => {
+  const { pet, world, settings, choose, decides } = await desk({ mayAskClaude: null });
+  choose('Talk to Mochi');
+  pet.stop();
+  await decides(false);
+  assert.deepEqual([settings.mayAskClaude, world.shown], [null, null]);
+});
+
+test('switched off in the menu, Claude hears nothing more, and what it still says is not shown', async () => {
+  const { pet, world, settings, wait, choose, thinks, agentSays, daysPass } = await desk({ chatsPerDay: 3 });
+  choose('Talk to Mochi');
+  await wait(0.5);
+  pet.send('Hello');
+  choose(labels.claude);
+  assert.deepEqual([settings.mayAskClaude, world.shown, isClaudeOn(pet), chatsChecked(pet)], [false, null, false, 'Never']);
+  await thinks('happy: Hi!');
+  assert.equal(world.shown, null);
+
+  choose(labels.claude);
+  world.decide(true);
+  await wait(1);
+  choose('Talk to Mochi');
+  await wait(0.5);
+  pet.send('Hello');
+  await thinks('happy: Hi!');
+  agentSays('Look here!', { stays: true });
+  await wait(10);
+  assert.equal(world.shown, 'Look here!');
+  choose(labels.claude);
+  pet.close();
+  await wait(1);
+  assert.equal(world.shown, null, 'a chat that waits behind another line ends as well');
+  await daysPass(3);
+  assert.equal(world.thoughts.length, 2);
+});
+
+test('a chat that is open without consent sends nothing either', async () => {
+  // No way there is known. Should one come up, the last look before Claude is asked stops it.
+  const { pet, world, settings, wait, choose } = await desk({ chatsPerDay: 3 });
+  for (const answer of [false, null]) {
+    settings.answerAboutClaude(true);
+    choose('Talk to Mochi');
+    await wait(0.5);
+    Object.assign(settings, { mayAskClaude: answer });
+    pet.send('Hello');
+    await wait(0.5);
+    assert.deepEqual(world.thoughts, []);
+    assert.equal(world.answer.answer, 'failed');
+    assert.match(String(world.answer.why), new RegExp(labels.noConsent), 'and it says why');
+    pet.close();
+  }
+});
+
+test('the owner is told when an old yes may come back after a restart', async () => {
+  for (const [way, isAsked] of /** @type {const} */ ([['the menu', false], ['the window', true], ['the bubble', false]])) {
+    for (const isSaved of [true, false]) {
+      const { pet, world, settings, wait, choose, decides } = await desk({ chatsPerDay: 3, mayAskClaude: way === 'the menu' ? true : null });
+      world.isSaved = isSaved;
+      if (way === 'the menu') choose(labels.claude);
+      if (way === 'the window') choose('Talk to Mochi');
+      if (isAsked) await decides(false);
+      if (way === 'the bubble') {
+        await wait(16 * MINUTE);
+        assert.equal(world.shown, labels.offer);
+        pet.close();
+      }
+      assert.deepEqual([settings.mayAskClaude, settings.chatsPerDay, world.warnings], [false, 3, isSaved ? [] : ['off']], way);
+    }
+  }
+});
+
+test('the owner is told when an earlier number of chats may come back after a restart', { skip: process.getuid?.() === 0 && 'root may write everything' }, async (t) => {
+  t.mock.method(console, 'error', () => {});
+  const folder = mkdtempSync(join(tmpdir(), 'pet-disk-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const file = join(folder, 'settings.json');
+  /** Neither a new file nor the old one can be written. */
+  const lock = () => (mkdirSync(`${file}.new`), chmodSync(file, 0o444));
+  const unlock = () => (chmodSync(file, 0o644), rmSync(`${file}.new`, { recursive: true }));
+  for (const isLocked of [true, false]) {
+    const told = (/** @type {string[]} */ ...choices) => (isLocked ? choices : []);
+    writeFileSync(file, JSON.stringify({ chatsPerDay: 5, mayAskClaude: true }));
+    const { world, choose, decides, settings } = await desk({ kept: new Settings(file) });
+    if (isLocked) lock();
+    choose('Never');
+    assert.deepEqual([settings.chatsPerDay, world.warnings], [0, told('chats')]);
+    choose(labels.claude);
+    assert.deepEqual([settings.mayAskClaude, world.warnings], [false, told('chats', 'off')]);
+    choose('Up to 1 a day');
+    await decides(true);
+    assert.deepEqual([settings.mayAskClaude, settings.chatsPerDay], [true, 1]);
+    assert.deepEqual([world.asked, world.warnings], [[1], told('chats', 'off', 'chats')], 'and told once for one choice');
+    choose('Up to 5 a day');
+    assert.deepEqual(world.warnings, told('chats', 'off', 'chats'), 'the file says so already');
+    if (isLocked) unlock();
+    const { mayAskClaude, chatsPerDay } = new Settings(file);
+    assert.deepEqual([mayAskClaude, chatsPerDay], [true, 5]);
+  }
+});
+
+test('wherever the disk gives up, a yes to one chat a day never becomes one to five', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  const folder = mkdtempSync(join(tmpdir(), 'pet-disk-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const file = join(folder, 'settings.json');
+  /** What a crash would leave, at every step. @type {string[]} */
+  const found = [];
+  const look = () => {
+    const { mayAskClaude, chatsPerDay } = JSON.parse(readFileSync(file, 'utf8'));
+    found.push(`${mayAskClaude ?? 'not asked'}, ${chatsPerDay}`);
+  };
+  for (let writes = 0; writes < 4; writes += 1) {
+    writeFileSync(file, JSON.stringify({ chatsPerDay: 5 }));
+    const { choose, decides, settings } = await desk({ kept: new Settings(file) });
+    const write = fs.writeFileSync;
+    let left = writes;
+    const full = t.mock.method(fs, 'writeFileSync', (/** @type {Parameters<typeof write>} */ ...given) => {
+      look();
+      left -= 1;
+      if (left < 0) throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' });
+      write(...given);
+    });
+    syncBuiltinESMExports();
+    try {
+      choose('Up to 1 a day');
+      await decides(true);
+    } finally {
+      full.mock.restore();
+      syncBuiltinESMExports();
+    }
+    assert.deepEqual([settings.mayAskClaude, settings.chatsPerDay], [true, 1]);
+    look();
+  }
+  assert.deepEqual([...new Set(found)], ['not asked, 5', 'true, 1'], 'asked again, or as it was agreed');
+});
+
+test('what the window said about chats holds, whatever the character asks for later', async () => {
+  for (const [ofCharacter, said] of /** @type {const} */ ([[undefined, 0], [3, 3]])) {
+    const { world, settings, choose, decides } = await desk({ chatsPerDay: null, ofCharacter, mayAskClaude: null });
+    choose('Talk to Mochi');
+    assert.deepEqual(world.asked, [said]);
+    await decides(true);
+    assert.equal(settings.chatsPerDay, said);
+  }
+  const { pet, world, daysPass } = await desk({ chatsPerDay: 0, ofCharacter: 5 });
+  await daysPass(1);
+  assert.deepEqual([chatsChecked(pet), world.thoughts], ['Never', []]);
+});
+
+test('switched off while the pet thinks of a chat, nothing comes of it', async () => {
+  const { world, wait, choose, decides, thinks, daysPass } = await desk({ chatsPerDay: 3 });
+  await wait(16 * MINUTE);
+  assert.equal(world.thoughts.length, 1);
+  assert.equal(world.signal?.aborted, false);
+  choose(labels.claude);
+  assert.equal(world.signal?.aborted, true, 'what has begun is called off');
+  await thinks('happy: Tea?');
+  await daysPass(1);
+  assert.deepEqual([world.shown, world.thoughts.length], [null, 1]);
+  choose(labels.claude);
+  await decides(true);
+  await daysPass(1);
+  assert.deepEqual([world.thoughts.length, world.signal?.aborted], [2, false], 'and a yes begins anew');
+});
+
+test('what was done with Codex alone goes to Claude too, so only with consent and only for twelve hours', async () => {
+  const session = codexSession('{"type":"session_meta","payload":{"id":"t1","cwd":"/Code/Only Codex","source":"vscode"}}');
+  assert.ok(session);
+  const { pet, parts, world, wait, choose, decides, daysPass } = await desk({ chatsPerDay: null, ofCharacter: 3, mayAskClaude: null });
+  const turnEnds = () => {
+    const at = parts.clock.now();
+    const line = { type: 'event_msg', timestamp: new Date(at).toISOString(), payload: { type: 'task_complete', last_agent_message: 'Done.' } };
+    const news = codexNews(JSON.stringify(line), session, at);
+    assert.ok(news);
+    pet.notice(news);
+  };
+  for (let i = 0; i < 9; i += 1) turnEnds();
+  await daysPass(2);
+  turnEnds();
+  await wait(MINUTE);
+  assert.equal(world.shown, labels.offer);
+  pet.click();
+  await decides(false);
+  await wait(MINUTE);
+  assert.deepEqual(world.thoughts, []);
+
+  choose('Up to 3 a day');
+  await decides(true);
+  assert.equal(world.thoughts.length, 1);
+  assert.match(world.thoughts[0], /\n- Only Codex: 1 finished reply, last heard of \d+ min ago\n/);
+  choose('Talk to Mochi');
+  await wait(0.5);
+  pet.send('What did I do?');
+  assert.match(world.thoughts[1], /\n- Only Codex: 1 finished reply, /);
 });
 
 // A touch

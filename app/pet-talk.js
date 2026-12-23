@@ -37,11 +37,15 @@ import { Workday } from '../core/workday.js';
  * - `gear.takes`: a click there is not for the pet.
  * - `owner.button`: null where nobody can tell.
  * - `owner.isHere`: someone can see and hear the pet. `isActive`: they are at the desk right now.
- * - `mind.ask`: the pet thinks for itself. Null when it has nothing to think with.
+ * - `mind.ask`: the pet thinks for itself, until `signal` calls it off. Null when it has nothing to think with.
+ * - `consent.ask`: whether the pet may do so, with what is sent then. `times` is how often a day it would start a chat by itself.
+ * - `settings.chooseChats`, `settings.answerAboutClaude`: false when an earlier choice may come back after a restart.
+ *   `consent.tellUnsaved` says so: that Claude is off, or how often the pet starts a chat, could not be saved.
  * @typedef {{
  *   pet: { onScreen(): Place|null, moved(place: Place, by: { x: number, y: number }): Place },
  *   chat: { idOfSession(session: string): string|null, send(text: string, chat: string, labels: Labels): Promise<Outcome> },
- *   mind: { ask(prompt: string): Promise<{ kind: 'said', text: string } | { kind: 'failed', why: string } | null> },
+ *   mind: { ask(prompt: string, signal: AbortSignal): Promise<{ kind: 'said', text: string } | { kind: 'failed', why: string } | null> },
+ *   consent: { ask(times: number): Promise<boolean>, tellUnsaved(choice: 'off'|'chats'): Promise<void> },
  *   listener: { start(): void, stop(): void },
  *   bubble: { readonly bounds: Rect|null, readonly isBusy: boolean, say(speech: Speech, canAnswer: boolean, isTyped?: boolean): void,
  *     answer(answer: Answer, why?: string): void, place(place: Place): void, show(): void, hide(): void, destroy(): void },
@@ -49,7 +53,8 @@ import { Workday } from '../core/workday.js';
  *   tray: { refresh(): void, destroy(): void },
  *   voice: { readonly hasLines: boolean, isFree(): Promise<boolean>, say(line: VoiceLine, level?: number): void, stop(): void },
  *   chatTimes: ChatTimes,
- *   settings: { quiet: boolean, aloud: boolean, chatsPerDay: number|null },
+ *   settings: { quiet: boolean, aloud: boolean, readonly chatsPerDay: number|null, readonly mayAskClaude: boolean|null,
+ *     chooseChats(times: number): boolean, answerAboutClaude(may: boolean, chatsPerDay?: number): boolean },
  *   loginItem: { readonly isAvailable: boolean, isOn: boolean },
  *   owner: { isHere(): boolean, isActive(): boolean, isInCall(): Promise<boolean>, pointer(): { x: number, y: number },
  *     button(): Button|null },
@@ -100,6 +105,10 @@ export class PetTalk {
   #workday = new Workday();
   #chatLookedAt = -Infinity;
   #isThinkingOfChat = false;
+  #isAskingOwner = false;
+  /** Ends what Claude was asked when the owner takes their yes back. */
+  #consent = new AbortController();
+  #isOver = false;
   /** The pet's own chat, up to its last line. A line that is not its last begins a new one. @type {Said[]} */
   #talk = [];
   /** @type {string[]} */
@@ -148,6 +157,7 @@ export class PetTalk {
   }
 
   stop() {
+    this.#isOver = true;
     this.#stopTicking();
     this.#following?.stop();
     if (!this.#parts) return;
@@ -339,11 +349,16 @@ export class PetTalk {
   /** The bubble was clicked. */
   click() {
     if (this.#speaking?.answer !== 'closed') return;
-    if (this.#speaking.chat === null) this.#finish();
+    if (this.#speaking.speech.source === 'offer') this.#takeOffer();
+    else if (this.#speaking.chat === null) this.#finish();
     else this.#setAnswer(this.#speaking, 'writing');
   }
 
   close() {
+    if (this.#speaking?.speech.source === 'offer') {
+      this.#answerAboutClaude(false);
+      this.#parts.tray.refresh();
+    }
     this.#finish();
   }
 
@@ -386,8 +401,58 @@ export class PetTalk {
 
   // The pet's own chat: it thinks for itself instead of speaking for an agent
 
-  get #chatsPerDay() {
+  /** Chosen in the menu, or else by the character. Nothing comes of it without the owner's consent. */
+  get #chatsWanted() {
     return this.#parts.settings.chatsPerDay ?? this.#persona.chatsPerDay;
+  }
+
+  get #chatsPerDay() {
+    return this.#parts.settings.mayAskClaude ? this.#chatsWanted : 0;
+  }
+
+  /** Nothing goes to Claude before the owner has read what that means. @param {number} [times] @returns {Promise<boolean>} */
+  async #askOwner(times = this.#chatsWanted) {
+    const { settings, consent, tray } = this.#parts;
+    // Asked twice, the first window is still open.
+    if (!this.#isAskingOwner) {
+      this.#isAskingOwner = true;
+      this.#withdrawOffer();
+      const answer = await consent.ask(times).catch((error) => (console.error('nobody could be asked:', error), null));
+      this.#isAskingOwner = false;
+      // An update or a restart of the computer closed the window. That was not the owner's no.
+      if (this.#isOver) return false;
+      // What the window said holds, also when the character asks for more chats later.
+      if (answer !== null) this.#answerAboutClaude(answer, answer ? times : undefined);
+    }
+    // The click has moved the mark in the tray's menu already.
+    tray.refresh();
+    return settings.mayAskClaude === true;
+  }
+
+  /** @param {boolean} may @param {number} [chatsPerDay] */
+  #answerAboutClaude(may, chatsPerDay) {
+    if (!this.#parts.settings.answerAboutClaude(may, chatsPerDay)) this.#tellUnsaved(may ? 'chats' : 'off');
+  }
+
+  /** @param {'off'|'chats'} choice */
+  #tellUnsaved(choice) {
+    this.#parts.consent.tellUnsaved(choice).catch((error) => console.error('the owner could not be told:', error));
+  }
+
+  /** The character would like to chat. A window out of nowhere would take the keyboard, so the bubble asks first. */
+  #offerChats() {
+    const text = fill(this.#labels.offer, { name: this.#persona.name });
+    this.#say(this.#ownLine({ mood: 'curious', text }, 'offer'), null);
+    this.#show();
+  }
+
+  async #takeOffer() {
+    if (await this.#askOwner()) await this.#openChat();
+  }
+
+  #withdrawOffer() {
+    this.#queue.dropAll('offer');
+    if (this.#speaking?.speech.source === 'offer') this.#finish();
   }
 
   /** Company, not an interruption: only while nothing else is going on. */
@@ -397,10 +462,23 @@ export class PetTalk {
     if (now - this.#chatLookedAt < CHAT_LOOK_MS) return;
     this.#chatLookedAt = now;
     const isIdle = () => !settings.quiet && !this.#speaking && this.#queue.isEmpty && this.#questions.isEmpty && this.#workday.isQuiet(clock.now());
-    if (this.#isThinkingOfChat || !this.#chatsPerDay || !isIdle() || !owner.isActive()) return;
-    if (!chatTimes.isDue(now, this.#chatsPerDay) || !pet.onScreen() || (await owner.isInCall())) return;
+    // Whoever said no is not asked again.
+    const wanted = () => (settings.mayAskClaude === false ? 0 : this.#chatsWanted);
+    if (this.#isThinkingOfChat || this.#isAskingOwner || !wanted() || !isIdle() || !owner.isActive()) return;
+    if (!chatTimes.isDue(now, wanted()) || !pet.onScreen() || (await owner.isInCall())) return;
     // Asking about the microphone took a moment.
-    if (isIdle() && this.#chatsPerDay) await this.#thinkOfChat();
+    if (this.#isAskingOwner || !isIdle() || !wanted()) return;
+    if (settings.mayAskClaude) await this.#thinkOfChat();
+    else this.#offerChats();
+  }
+
+  /** The owner has just agreed, or switched it on: they see at once what they get, and whether it works at all. */
+  async #openChat() {
+    const { settings } = this.#parts;
+    if (settings.quiet) return;
+    const why = await this.#thinkOfChat();
+    if (why === null || settings.quiet || !this.#chatsPerDay) return;
+    this.#queue.add({ ...this.#ownLine({ text: this.#speechless(why), mood: 'worried' }, 'agent'), stays: true });
   }
 
   /** @returns {Promise<string|null>} why there is none */
@@ -443,11 +521,14 @@ export class PetTalk {
   }
 
   /** The owner wants to talk. */
-  #listen() {
+  async #listen() {
+    // An answer is being written, or on its way.
+    const isAnswering = () => this.#speaking !== null && this.#speaking.answer !== 'closed';
+    if (isAnswering()) return;
+    if (!this.#parts.settings.mayAskClaude && !(await this.#askOwner())) return;
+    if (isAnswering()) return;
     const speaking = this.#speaking;
     const opensFieldUntil = this.#parts.clock.now() + OPENS_FIELD_MS;
-    // An answer is being written, or on its way.
-    if (speaking && speaking.answer !== 'closed') return;
     if (speaking?.speech.source === 'own') return void (speaking.opensFieldUntil = opensFieldUntil);
     if (speaking) this.#putBack(speaking);
     this.#say(this.#ownLine({ mood: 'curious', text: this.#persona.lines.listening }), OWN_CHAT).opensFieldUntil = opensFieldUntil;
@@ -455,14 +536,16 @@ export class PetTalk {
 
   /** @param {string} prompt @returns {Promise<{ mood: Mood|null, text: string } | { why: string }>} */
   async #think(prompt) {
-    const answer = await this.#parts.mind.ask(prompt).catch((error) => ({ kind: /** @type {const} */ ('failed'), why: String(error) }));
+    // Everything that goes to Claude comes through here.
+    if (!this.#parts.settings.mayAskClaude) return { why: this.#labels.noConsent };
+    const answer = await this.#parts.mind.ask(prompt, this.#consent.signal).catch((error) => ({ kind: /** @type {const} */ ('failed'), why: String(error) }));
     if (!answer) return { why: this.#labels.noClaude };
     if (answer.kind === 'failed') return { why: answer.why };
     return readThought(answer.text) ?? { why: this.#labels.unknown };
   }
 
   /** A line that belongs to no project. The pet's name stands in for one. @param {{ mood: Mood|null, text: string }} thought
-   * @param {'own'|'agent'} [source] `agent` for one that cannot be answered */
+   * @param {'own'|'agent'|'offer'} [source] `agent` for one that cannot be answered */
   #ownLine({ mood, text }, source = 'own') {
     const { name } = this.#persona;
     const speech = createSpeech({ text, mood, cwd: '', source, at: this.#parts.clock.now() });
@@ -601,6 +684,7 @@ export class PetTalk {
     const entries = [
       { label: fill(labels.talk, { name: this.#persona.name }), click: () => this.#listen() },
       { label: labels.chats, submenu: this.#chatChoices() },
+      { type: 'checkbox', label: labels.claude, checked: settings.mayAskClaude === true, click: () => this.#toggleClaude() },
       { type: 'separator' },
     ];
     if (voice.hasLines) entries.push({ type: 'checkbox', label: labels.voice, checked: settings.aloud, click: () => this.#toggleAloud() });
@@ -624,17 +708,31 @@ export class PetTalk {
     }));
   }
 
-  /** Switched on, it starts at once: the owner sees what they get, and whether it works at all. @param {number} times */
+  /** @param {number} times */
   async #chooseChats(times) {
     const { settings, tray } = this.#parts;
     const wasOff = this.#chatsPerDay === 0;
-    settings.chatsPerDay = times;
+    if (times && !settings.mayAskClaude) {
+      // The answer in the window is saved with the number.
+      if (!(await this.#askOwner(times))) return;
+    } else if (!settings.chooseChats(times)) this.#tellUnsaved('chats');
     tray.refresh();
-    if (!times) this.#queue.dropOpeners();
-    if (!times || !wasOff || settings.quiet) return;
-    const why = await this.#thinkOfChat();
-    if (why === null || settings.quiet || !this.#chatsPerDay) return;
-    this.#queue.add({ ...this.#ownLine({ text: this.#speechless(why), mood: 'worried' }, 'agent'), stays: true });
+    if (!times) {
+      this.#queue.dropOpeners();
+      this.#withdrawOffer();
+    } else if (wasOff) await this.#openChat();
+  }
+
+  async #toggleClaude() {
+    const { settings, tray } = this.#parts;
+    if (!settings.mayAskClaude) return void (await this.#askOwner());
+    this.#answerAboutClaude(false);
+    this.#consent.abort();
+    this.#consent = new AbortController();
+    tray.refresh();
+    // An answer in a chat that is open would go to Claude as well.
+    this.#queue.dropAll('own');
+    if (this.#speaking?.speech.source === 'own') this.#finish();
   }
 
   #test() {

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { ClaudeCli, loginPath } from '../system/claude-cli.js';
 import { orcaData } from '../system/paths.js';
 import { newHome } from './setup-home.js';
@@ -14,19 +15,19 @@ const fs = require('node:fs');
 let input = '';
 process.stdin.setEncoding('utf8').on('data', (part) => (input += part)).on('end', () => {
   const system = fs.existsSync('system.md') ? fs.readFileSync('system.md', 'utf8') : null;
-  fs.writeFileSync(__filename + '.call', JSON.stringify({ args: process.argv.slice(2), input, system, cwd: process.cwd(), env: process.env }));
+  fs.writeFileSync(__filename + '.call', JSON.stringify({ args: process.argv.slice(2), input, system, cwd: process.cwd(), env: process.env, pid: process.pid }));
   ANSWER
 });`;
 
-/** @param {import('node:test').TestContext} t @param {string} answer what Claude does, in JavaScript */
-function computer(t, answer) {
+/** @param {import('node:test').TestContext} t @param {string} answer what Claude does, in JavaScript @param {number} [patienceMs] */
+function computer(t, answer, patienceMs) {
   t.mock.method(console, 'error', () => {});
   const { at } = newHome(t, 'bin dir');
   const script = at('bin dir', 'claude.cjs');
   fs.writeFileSync(script, PRETENDED.replace('ANSWER', answer));
   // On Windows as npm installs it.
   installed(at('bin dir'), isWindows ? `"${process.execPath}" "${script}" %*` : `exec "${process.execPath}" "${script}" "$@"`);
-  const cli = new ClaudeCli({ folder: at('app data', 'mind'), system: 'You are โมจิ.', findPath: async () => ['relative', at('gone'), at('bin dir')].join(path.delimiter) });
+  const cli = new ClaudeCli({ folder: at('app data', 'mind'), system: 'You are โมจิ.', findPath: async () => ['relative', at('gone'), at('bin dir')].join(path.delimiter), patienceMs });
   const call = () => JSON.parse(fs.readFileSync(`${script}.call`, 'utf8'));
   return { at, cli, call };
 }
@@ -76,6 +77,70 @@ test('the reason is told when Claude cannot', async (t) => {
   const { cli } = computer(t, fails('Some words\nNot logged in\n'));
   assert.deepEqual(await cli.ask('x'), { kind: 'failed', why: 'Not logged in' });
 });
+
+test('called off before it starts, Claude is not started', async (t) => {
+  const { at, call } = computer(t, says('hi'));
+  const consent = new AbortController();
+  const findPath = async () => (consent.abort(), at('bin dir'));
+  const answer = await new ClaudeCli({ folder: at('mind'), system: '', findPath }).ask('x', consent.signal);
+  assert.equal(answer?.kind, 'failed');
+  assert.throws(call, 'the PATH was still being looked up');
+});
+
+/**
+ * How the stand-in was called, once it runs. It may never get that far, and then the test has to end and say why.
+ * @param {() => any} call @param {Promise<unknown>} asked @param {number} [patienceMs]
+ */
+async function started(call, asked, patienceMs = 10_000) {
+  /** @type {unknown} */
+  let answer;
+  asked.then((said) => (answer = said), (error) => (answer = error));
+  for (const until = Date.now() + patienceMs; ; await sleep(20)) {
+    // Read first: the answer may have come after the last look.
+    const isOver = answer !== undefined || Date.now() > until;
+    try {
+      return call();
+    } catch (error) {
+      // Not there yet, or not complete.
+      if (isOver) assert.fail(`the stand-in for Claude did not start: ${answer === undefined ? `nothing in ${patienceMs / 1000} s` : JSON.stringify(answer)}, ${error}`);
+    }
+  }
+}
+
+test('a stand-in that never starts ends the test and says why', { timeout: 20_000 }, async (t) => {
+  const { at, cli, call } = computer(t, '');
+  installed(at('bin dir'), 'echo broken');
+  await assert.rejects(started(call, cli.ask('x')), /did not start: .*broken.*ENOENT/s);
+  await assert.rejects(started(call, new Promise(() => {}), 100), /did not start: nothing in 0.1 s.*ENOENT/s);
+});
+
+/** @param {number} pid */
+function isRunning(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// On Windows npm's `claude` is a .cmd file, so the program that asks Claude is a child of cmd.exe and does not end with it.
+for (const [how, why, patienceMs] of /** @type {const} */ ([['called off', 'called off', undefined], ['out of time', 'no answer in 2 s', 2000]])) {
+  test(`${how}, the program behind the command is really gone`, async (t) => {
+    const { cli, call } = computer(t, 'setTimeout(() => {}, 20_000);', patienceMs);
+    const consent = new AbortController();
+    const asked = cli.ask('x', consent.signal);
+    const { pid } = await started(call, asked);
+    t.after(() => isRunning(pid) && process.kill(pid, 'SIGKILL'));
+    assert.ok(isRunning(pid));
+    const before = Date.now();
+    if (!patienceMs) consent.abort();
+    assert.deepEqual(await asked, { kind: 'failed', why });
+    while (isRunning(pid) && Date.now() - before < 10_000) await sleep(20);
+    assert.ok(!isRunning(pid));
+    assert.ok(Date.now() - before < 10_000, 'it did not just come to its own end');
+  });
+}
 
 test('a Claude that does not read is no accident', async (t) => {
   const { at, cli } = computer(t, '');

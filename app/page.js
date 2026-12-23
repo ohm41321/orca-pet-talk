@@ -1,6 +1,6 @@
 // The app's own small windows. Their pages come from `ui/`, get everything they show as data, and can go nowhere else.
 
-import { BrowserWindow } from 'electron';
+import { BrowserWindow, screen } from 'electron';
 import { join } from 'node:path';
 
 /** @import { BrowserWindowConstructorOptions } from 'electron' */
@@ -63,5 +63,31 @@ export function openFloatingPage(name, options) {
     ...options,
   });
   window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+  return window;
+}
+
+/**
+ * A single clear point for a message box to hang on, on the screen the owner has just clicked. On macOS a message box without a
+ * window stops the whole app while it is open, and with it the bubbles of agents that need an answer.
+ */
+export function openHolder() {
+  const { x, y, width, height } = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+  const window = new BrowserWindow({
+    x: Math.round(x + width / 2),
+    y: Math.round(y + height / 5),
+    width: 1,
+    height: 1,
+    show: false,
+    frame: false,
+    transparent: true,
+    hasShadow: false,
+    roundedCorners: false,
+    resizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+  });
+  window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+  window.show();
   return window;
 }

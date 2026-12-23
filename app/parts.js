@@ -13,8 +13,10 @@ import { OrcaChat } from '../system/orca-chat.js';
 import { OrcaPet } from '../system/orca-pet.js';
 import { createOrcaWindows } from '../system/orca-window.js';
 import { BubbleWindow } from './bubble-window.js';
+import { Consent } from './consent.js';
 import { GearWindow } from './gear-window.js';
 import { LoginItem } from './login-item.js';
+import { openHolder } from './page.js';
 import { PagePlayer } from './player.js';
 import { Settings } from './settings.js';
 import { PetTray } from './tray.js';
@@ -35,7 +37,8 @@ export function createParts({ persona, manner, voiceFolder, petTalk }) {
   const name = `${persona.name} Pet Talk`;
   const menu = () => petTalk.menu();
   const windows = createOrcaWindows({ toDip });
-  const settings = new Settings(join(app.getPath('userData'), 'settings.json'));
+  const settingsFile = join(app.getPath('userData'), 'settings.json');
+  const settings = new Settings(settingsFile);
 
   /** @param {number} seconds without a touch of mouse or keyboard */
   const isHere = (seconds) => !windows.isDisplayAsleep() && !['idle', 'locked'].includes(powerMonitor.getSystemIdleState(seconds));
@@ -49,6 +52,7 @@ export function createParts({ persona, manner, voiceFolder, petTalk }) {
     }),
     chat: new OrcaChat({ running: () => windows.running() }),
     mind: new ClaudeCli({ folder: join(app.getPath('userData'), 'mind'), system: systemPrompt(persona, manner) }),
+    consent: new Consent({ persona, app, dialog, settingsFile, openHolder: process.platform === 'darwin' ? openHolder : undefined }),
     listener: new Listener({
       petId: persona.id,
       heard: (speech) => petTalk.hear(speech),

@@ -110,6 +110,11 @@ Files in `pets/` and `characters/` are never deleted.
 Choose under "Starts a chat by itself" in the menu how often it may: never, or up to 1, 3 or 5 times a day. **It is off until you
 choose.** When you switch it on, the first line comes right away, so you see what you get. "Talk to Mochi" works either way.
 
+**The first time, a window asks whether the pet may use Claude**, and says what is sent and that it counts towards your plan. Nothing
+goes to Claude before you allow it, also when a character comes with chats switched on: then the pet asks in its bubble first. After a
+no it does not ask again by itself. "Chats may use Claude" in the menu changes your answer at any time. Once it is off,
+nothing new is asked, and an answer that was still on its way is not shown.
+
 - It picks a moment when you are at the computer, no agent is working, nothing waits for your answer, and no app uses the
   microphone. The chats of a day are hours apart, and one you do not answer is not followed by another. "Take a break" stops them.
 - Answer in the bubble and it answers back. It remembers the chat until you close the bubble, and nothing after that.
@@ -119,10 +124,12 @@ This part needs Claude Code; everything else also works with Codex alone. For ea
 asks Claude in the background, **with the account you are logged in with, so it counts towards your plan**: its Sonnet model, less
 than a thousand tokens a line. API keys in the environment are not used. No chat appears in Orca and no session is saved. What is
 sent: the pet's system prompt, the time, this chat, the last few openers, and for the projects of the last twelve hours their
-folder names, how many replies were finished or failed, and when. If Claude does not answer, the pet tries again an hour later, at
-most three times a day.
+folder names, how many replies were finished or failed, and when. **Projects you work on with Codex are among them**, so their folder
+names go to Claude too. Claude Code itself adds the path of the app's folder, which has your user name in it, your system and your
+shell. If Claude does not answer, the pet tries again an hour later, at most three times a day.
 
-`"chatsPerDay": 3` in a `character.json` switches it on for that pet from the start. The menu wins over it.
+`"chatsPerDay": 3` in a `character.json` asks for this from the start: the pet offers it, and it begins once you allow it. From then on
+the menu decides, also when the number in the file changes.
 
 ## Your own pet, with your own system prompt
 

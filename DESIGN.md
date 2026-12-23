@@ -24,7 +24,8 @@ tests, `npm run check` type-checks. The app runs in Electron; Orca itself is nev
 ```js
 // core/speech.js
 /** @typedef {'happy'|'sulky'|'shocked'|'thinking'|'worried'|'curious'} Mood */
-/** @typedef {'agent'|'own'|'finished'|'question'|'trouble'|'reminder'} Source   own: the pet's own chat */
+/** @typedef {'agent'|'own'|'offer'|'finished'|'question'|'trouble'|'reminder'} Source
+ *    own: the pet's own chat. offer: it would like to have some, and the owner was not asked about Claude yet */
 /** @typedef {{ name: string, worktree: string|null, label: string }} Project   from core/project.js */
 /** @typedef {{ text: string, mood: Mood|null, cwd: string, project: Project, source: Source, at: number,
  *    session: string, chat: string, isBox: boolean, stays: boolean, isBack: boolean }} Speech */
@@ -34,7 +35,7 @@ speechFromSayFile(contents, at, sessionFolder = () => null) -> Speech|null
 messageFor(speech, answer, persona) -> string
 isSettled(speech, session, at) -> boolean
 class SpeechQueue { isEmpty; add(speech); answered(session, at); next(now) -> Speech|null; hasNews(shown);
-                    dropNotices(session); putBack(shown) }
+                    dropNotices(session); dropOpeners(); dropAll(source); putBack(shown) }
 
 // core/text.js              shared by speech.js and persona.js, which export these too
 graphemes(text); tidy(text, max = 180); fill(line, { slot: value })
@@ -121,8 +122,8 @@ new OrcaChat({ running: () => { pid, exe }|null })
   .send(text, chat, labels) -> Promise<{ kind: 'sent' } | { kind: 'blocked' } | { kind: 'refused', why: string } | { kind: 'unsure' }>
 
 // system/claude-cli.js
-new ClaudeCli({ folder, system, findPath })
-  .ask(prompt) -> Promise<{ kind: 'said', text: string } | { kind: 'failed', why: string } | null>   // null: Claude Code is not installed
+new ClaudeCli({ folder, system, findPath, patienceMs })   // ends Claude with its children: on Windows npm's claude.cmd runs it below cmd.exe
+  .ask(prompt, signal) -> Promise<{ kind: 'said', text: string } | { kind: 'failed', why: string } | null>   // null: Claude Code is not installed
 
 // system/listener.js
 new Listener({ petId, heard(speech), happened(happening) }).start() / .stop()
@@ -132,6 +133,12 @@ isMicrophoneOn() -> Promise<boolean>   // rejects when it cannot be told
 
 // system/mouse.js
 leftButton() -> Button|null                 // null: it cannot be told, as without an X server
+
+// app/consent.js            the window that asks whether the pet may use Claude, and says what is sent then
+new Consent({ persona, app, dialog, settingsFile, openHolder })
+  .ask(times) -> Promise<boolean>       // times: chats a day it would start by itself
+  .tellUnsaved('off'|'chats') -> Promise<void>   // that Claude is off, or the number of chats, is not on the disk, and an earlier yes is
+// openHolder: on macOS only. A message box without a window stops the app there, so this one hangs on a clear point
 
 // app/pet-talk.js
 new PetTalk({ persona, manner: string, voiceFolder: string|null }).start() / .stop()
@@ -161,6 +168,19 @@ a heading in it would otherwise take in the rules after it.
 A line with the source `own` was thought up by the pet and not by an agent at work. Its answer goes to `mind.ask` and not to a chat
 in Orca. Choices worth knowing:
 
+- **Nothing without consent.** `settings.mayAskClaude` is null until the owner was asked, and `#think`, the one place that calls
+  `mind.ask`, does nothing unless it is true. Until then the menu shows "Never", whatever the character or an earlier version chose.
+  The menu asks in a window at once. A character's `chatsPerDay` asks in the bubble first, because a window out of nowhere would take
+  the keyboard; closing that bubble is a no, a break is not. The words are in `core/labels.js` and not in the character's lines, so a
+  character from somebody else cannot change them. A yes also stores the number of chats the window named, in the same write, so neither
+  a character nor a full disk can raise it later. A no in the menu ends a chat that is open and calls off what Claude was just asked
+  (`signal`).
+- **A choice that cannot be saved.** A no, or another number of chats a day, leaves a yes to something else in the file. That yes is then
+  overwritten in place with `null`, which needs no new file and no room and leaves the other choices alone; after a restart the owner is
+  asked again. When even that fails, a window tells them which choice may come back. At the start a yes counts only when the settings
+  can be written, because a no could not be kept either.
+- **What Claude Code adds.** Safe mode or not, each request also carries its working folder, the system and the shell (seen with
+  2.1.355 against a stand-in server). The folder is in the owner's home and so has their user name in it. The window says so.
 - **Claude Code as a command**, not a chat in Orca and not an API: the owner has logged in already, and nothing shows up in their
   list of chats. `--no-session-persistence` also keeps the listener from taking the pet's own thinking for an agent that has
   finished.
@@ -180,7 +200,7 @@ in Orca. Choices worth knowing:
 | App | `~/Applications/<Name> Pet Talk.app` | `%LOCALAPPDATA%\Programs\<id>-pet-talk\` + Start menu | `~/.local/share/<id>-pet-talk/` + `.desktop` file |
 | Command | `~/.local/bin/<id>-say` | `%USERPROFILE%\.local\bin\<id>-say` (sh) and `.cmd` | `~/.local/bin/<id>-say` |
 | Rules | `~/.claude/<id>-pet.md` and an import line in `~/.claude/CLAUDE.md`; a marked block in `~/.codex/AGENTS.md` | same | same |
-| Settings | Electron's `userData`, `<appData>/<id>-pet-talk/settings.json`: `quiet`, `aloud`, `petPosition`, `chatsPerDay`, `chatDay`; and `mind/system.md`, the prompt of the pet's own chats | same | same |
+| Settings | Electron's `userData`, `<appData>/<id>-pet-talk/settings.json`: `quiet`, `aloud`, `petPosition`, `chatsPerDay`, `chatDay`, `mayAskClaude`; and `mind/system.md`, the prompt of the pet's own chats | same | same |
 
 One pet at a time. `install.js` with another one stops before it builds or changes anything, because taking a pet out deletes its
 settings; `--replace` says that this is wanted.

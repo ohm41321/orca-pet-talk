@@ -32,6 +32,7 @@ export class ClaudeCli {
   #folder;
   #system;
   #findPath;
+  #patienceMs;
   /** @type {Promise<string>|undefined} */
   #path;
 
@@ -40,42 +41,56 @@ export class ClaudeCli {
    * @param {string} options.folder a folder of the app's own, where there is nothing to read
    * @param {string} options.system the system prompt
    * @param {() => Promise<string>} [options.findPath] where to look for the command
+   * @param {number} [options.patienceMs]
    */
-  constructor({ folder, system, findPath = loginPath }) {
+  constructor({ folder, system, findPath = loginPath, patienceMs = TIMEOUT_MS }) {
     this.#folder = folder;
     this.#system = system;
     this.#findPath = findPath;
+    this.#patienceMs = patienceMs;
   }
 
-  /** @param {string} prompt @returns {Promise<Answer|null>} null: Claude Code is not installed */
-  async ask(prompt) {
+  /** @param {string} prompt @param {AbortSignal} [signal] calls it off: nothing is sent any more, and a Claude that runs is ended
+   * @returns {Promise<Answer|null>} null: Claude Code is not installed */
+  async ask(prompt, signal) {
     const PATH = await (this.#path ??= this.#findPath());
+    // The first look for it can take seconds.
+    if (signal?.aborted) return { kind: 'failed', why: 'called off' };
     const file = commandIn(PATH, 'claude');
     if (!file) {
       // It may be installed later.
       this.#path = undefined;
       return null;
     }
-    const answer = await this.#run(file, prompt, PATH);
-    if (answer.kind === 'failed') console.error(`claude: ${answer.why}`);
+    const answer = await this.#run(file, prompt, PATH, signal);
+    if (answer.kind === 'failed' && !signal?.aborted) console.error(`claude: ${answer.why}`);
     return answer;
   }
 
-  /** @param {string} file @param {string} prompt @param {string} PATH @returns {Promise<Answer>} */
-  #run(file, prompt, PATH) {
+  /** @param {string} file @param {string} prompt @param {string} PATH @param {AbortSignal} [signal] @returns {Promise<Answer>} */
+  #run(file, prompt, PATH, signal) {
     try {
       fs.mkdirSync(this.#folder, { recursive: true });
       fs.writeFileSync(path.join(this.#folder, SYSTEM_FILE), this.#system);
     } catch (error) {
       return Promise.resolve({ kind: 'failed', why: String(error) });
     }
-    const options = { cwd: this.#folder, env: environment(PATH), encoding: /** @type {const} */ ('utf8'), timeout: TIMEOUT_MS, killSignal: /** @type {const} */ ('SIGKILL'), windowsHide: true };
+    const options = { cwd: this.#folder, env: environment(PATH), encoding: /** @type {const} */ ('utf8'), windowsHide: true };
     return new Promise((resolve) => {
+      let ended = '';
+      const endFor = (/** @type {string} */ why) => {
+        ended ||= why;
+        endWithChildren(child);
+      };
+      const callOff = () => endFor('called off');
+      const patience = setTimeout(() => endFor(`no answer in ${this.#patienceMs / 1000} s`), this.#patienceMs);
+      signal?.addEventListener('abort', callOff);
       /** @param {import('node:child_process').ExecFileException|null} error @param {string} stdout @param {string} stderr */
       const done = (error, stdout, stderr) => {
-        if (!error && stdout.trim()) return resolve({ kind: 'said', text: stdout });
-        const why = error?.killed ? `no answer in ${TIMEOUT_MS / 1000} s` : lastLine(stdout) || lastLine(stderr) || 'no answer';
-        resolve({ kind: 'failed', why });
+        clearTimeout(patience);
+        signal?.removeEventListener('abort', callOff);
+        if (!ended && !error && stdout.trim()) return resolve({ kind: 'said', text: stdout });
+        resolve({ kind: 'failed', why: ended || lastLine(stdout) || lastLine(stderr) || 'no answer' });
       };
       const child = /\.cmd$/i.test(file)
         ? exec([file, ...ARGS].map((part) => (/^[\w-]+$/.test(part) ? part : `"${part}"`)).join(' '), options, done)
@@ -85,6 +100,22 @@ export class ClaudeCli {
       child.stdin?.end(prompt);
     });
   }
+}
+
+/**
+ * On Windows a .cmd file runs in cmd.exe, and Claude is a child that goes on when only that one is ended. `taskkill` finds the children
+ * through their parent, so the parent has to be there still.
+ * @param {import('node:child_process').ChildProcess} child
+ */
+function endWithChildren(child) {
+  const endAlone = () => {
+    child.kill('SIGKILL');
+    // A child that is left would hold them open, and there would never be an answer.
+    child.stdout?.destroy();
+    child.stderr?.destroy();
+  };
+  if (process.platform !== 'win32') return endAlone();
+  execFile('taskkill', ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true }, (error) => error && endAlone());
 }
 
 /** @param {string} PATH */

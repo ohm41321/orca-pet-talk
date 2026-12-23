@@ -11,9 +11,10 @@ export { graphemes, tidy };
 /** How the pet feels about a line. The agent picks one with `--mood`.
  * @typedef {'happy'|'sulky'|'shocked'|'thinking'|'worried'|'curious'} Mood */
 
-/** `agent`: written by the working agent through the say command. `own`: the pet's own chat with the owner. The others are
- * fixed lines: an agent that stopped, and a reminder about a question nobody answered.
- * @typedef {'agent'|'own'|'finished'|'question'|'trouble'|'reminder'} Source */
+/** `agent`: written by the working agent through the say command. `own`: the pet's own chat with the owner. `offer`: the pet would
+ * like to have such chats, and the owner was not asked yet. The others are fixed lines: an agent that stopped, and a reminder about
+ * a question nobody answered.
+ * @typedef {'agent'|'own'|'offer'|'finished'|'question'|'trouble'|'reminder'} Source */
 
 /**
  * - `cwd` is the folder the agent's session belongs to.
@@ -180,6 +181,11 @@ export class SpeechQueue {
   /** The pet is not to start chats any more. One that the owner has seen already may come back. */
   dropOpeners() {
     this.#waiting = this.#waiting.filter((speech) => speech.source !== 'own' || speech.isBack);
+  }
+
+  /** @param {Source} source */
+  dropAll(source) {
+    this.#waiting = this.#waiting.filter((speech) => speech.source !== source);
   }
 
   /** @param {Speech} speech */
