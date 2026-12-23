@@ -243,6 +243,11 @@ If Claude asks for permission before every line, allow the command in `~/.claude
 
 [DESIGN.md](DESIGN.md) describes the modules. `npm test` runs the tests and `npm run check` the type check.
 
+## Planned
+
+- **A pet outside Orca's window.** Today the pet lives inside that window, so you only see it while Orca is in view. In the future
+  it will float on your desktop and talk to you while you work in another app. This does not work yet, and there is no date for it.
+
 ## Join in
 
 Something does not work, or you have an idea? [Open an issue](https://github.com/ohm41321/orca-pet-talk/issues). Fixes are welcome too.
