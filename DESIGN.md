@@ -215,8 +215,8 @@ Orca has no interface for its pet, so an update can move anything this app reads
   is not. Either has to last: four looks in a row for a change, twenty for a lock, because Orca may rebuild its files after an update.
   Nothing counts while Orca is closed, and a new process number starts the count again.
 - **A key that is not there.** Orca writes `petSize` and `petVisible` only once the owner has changed them, and the place of the pet
-  only once it was moved. So those are missed only after they were there: `orcaKnown` and `petPosition` in the settings remember it,
-  also over a restart. `uiZoomLevel` and `experimentalPet` are always written. Until the app is updated the last values hold.
+  only once it was moved. So a key is missed only after it was there: `orcaKnown` and `petPosition` in the settings remember it, also
+  over a restart, and `check-orca.js` reads them there. Until the app is updated the last values hold.
 - **Not by searching Orca's program for the names.** Orca goes on reading names it has given up (`sidekick-overlay-position`), so an
   old name that is still in there says nothing.
 - **What cannot be seen.** Should Orca store the pet's place under a new name and leave the old one behind, the old place still reads

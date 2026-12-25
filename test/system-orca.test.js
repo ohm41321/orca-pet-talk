@@ -265,9 +265,27 @@ const troubles = (part) => part.check().filter(({ state }) => state !== 'ok').ma
 const PLAIN = { uiZoomLevel: 0 };
 const ON = { experimentalPet: true };
 
+test('a file that Windows does not let anybody look at throws nothing', (t) => {
+  const { save } = settingsOf(t);
+  save('ui', { ...PLAIN, petSize: 300 });
+  save('settings', ON);
+  savePosition('000003.log', 10, 40);
+  const { pet } = petIn();
+  const before = pet.onScreen();
+  assert.equal(before?.pet.width, 300);
+  const stat = t.mock.method(fs, 'statSync', () => {
+    throw Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' });
+  });
+  assert.deepEqual(pet.onScreen(), before);
+  pet.check();
+  stat.mock.restore();
+  assert.deepEqual(pet.onScreen(), before);
+  assert.deepEqual(troubles(pet), []);
+});
+
 test('a key that was never there is not missed, and neither is the place of a pet that was never moved', (t) => {
   const { save } = settingsOf(t);
-  save('ui', PLAIN);
+  save('ui', {});
   save('settings', ON);
   const { pet } = petIn();
   assert.equal(pet.onScreen()?.pet.width, 180);
@@ -339,7 +357,7 @@ test('a missing table, a missing file and a document that moved are changes', (t
 test('the pet\'s place under another name is missed once it was known', () => {
   savePosition('000003.log', 10, 40);
   const { pet, state } = petIn({ last: { x: 10, y: 40 } });
-  assert.deepEqual(troubles(pet), ['settings changed']);
+  assert.deepEqual(troubles(pet), ['settings changed'], 'there is no profile at all');
   fs.writeFileSync(path.join(levels, '000003.log'), '');
   assert.deepEqual(troubles(pet), ['settings changed', 'position changed']);
   assert.deepEqual(troubles(petIn(state).pet), ['settings changed', 'position changed'], 'after a restart of this app too');
@@ -381,6 +399,7 @@ test('a short lock is not a change, only one that never ends', (t) => {
 
 test('a change counts after some looks in a row, not while Orca is closed, and anew for each start of Orca', (t) => {
   const { save, state, look } = watched(t, { pid: 1 });
+  assert.deepEqual(look(), []);
   save('ui', {});
   assert.deepEqual(look(3), []);
   state.isRunning = false;
@@ -459,11 +478,13 @@ test('chats that are kept in another way are missed', () => {
     add({ updatedAt: 1, providerHandleChain: [] });
     add({ updatedAt: 1, providerHandleChain: [{ handle: { provider: 'claude', sessionId: 'a' } }, { handle: { provider: 'codex', threadId: 'b' } }] });
     add({ updatedAt: 1, providerHandleChain: [{ handle: { agent: 'other', nativeId: 'c' } }] });
+    add({ updatedAt: 1, provider: 'newcomer', providerHandleChain: [{ handle: { key: 'd' } }] });
     assert.deepEqual(troubles(chats), []);
     for (const record of [
       { updatedAt: 1, handles: [] },
       { changedAt: 1, providerHandleChain: [] },
       { updatedAt: 1, providerHandleChain: [{ handle: { provider: 'claude', nativeId: 'a' } }] },
+      { updatedAt: 1, provider: 'codex', providerHandleChain: [{ handle: { thread: 'a' } }] },
       { updatedAt: 1, providerHandleChain: [{ sessionId: 'a' }] },
     ]) {
       add(record);
@@ -482,9 +503,11 @@ test('without the state of a chat nothing is sent to it, and that is missed unti
   const orca = { pid: 1, exe };
   /** @type {any} */
   let result = {};
+  /** @type {object} */
+  let head = { ok: true };
   /** @type {string[]} */
   const asked = [];
-  const chats = new OrcaChat({ running: () => orca, run: async (_command, args) => (asked.push(args[1]), JSON.stringify({ ok: true, result })) });
+  const chats = new OrcaChat({ running: () => orca, run: async (_command, args) => (asked.push(args[1]), JSON.stringify({ ...head, result })) });
   const answers = () => troubles(chats).filter((each) => each.startsWith('answers'));
   assert.deepEqual(answers(), ['answers changed'], 'the command is not there');
   fs.writeFileSync(command, '');
@@ -493,13 +516,18 @@ test('without the state of a chat nothing is sent to it, and that is missed unti
     assert.deepEqual(await chats.send('yes', chat, labels), { kind: 'refused', why: labels.orcaChanged });
     assert.deepEqual(answers(), ['answers changed']);
   }
-  assert.deepEqual(asked, ['show', 'show']);
+  result = { places: [{ state: 'idle' }] };
+  head = { success: true };
+  assert.deepEqual(await chats.send('yes', chat, labels), { kind: 'refused', why: labels.orcaChanged });
+  assert.deepEqual(answers(), ['answers changed']);
+  assert.deepEqual(asked, ['show', 'show', 'show']);
+  head = { ok: true };
   orca.pid = 2;
   assert.deepEqual(answers(), []);
   result = { places: [] };
   assert.deepEqual(await chats.send('yes', chat, labels), { kind: 'unsure' });
   assert.deepEqual(answers(), ['answers changed'], 'nothing says whether it was accepted');
-  result = { places: [{ state: 'idle' }], status: 'accepted' };
+  result = { places: [{ state: 'idle' }, {}], status: 'accepted' };
   assert.deepEqual(await chats.send('yes', chat, labels), { kind: 'sent' });
   assert.deepEqual(answers(), []);
 });

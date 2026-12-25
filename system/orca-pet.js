@@ -19,13 +19,12 @@ import { orcaData } from './paths.js';
 /** What Orca's settings last said, by key. Each profile has its own.
  * @typedef {{ profile: string, values: Record<string, number|boolean> }} Known */
 
-/** The keys and what they hold. Orca writes an `isOptional` one only once the owner has changed it, so that one can only be missed
- * after it was there. */
+/** The keys and what they hold. Orca writes some of them only once the owner has changed them, so a key is missed only after it was there. */
 const KEYS = {
-  petSize: { from: 'ui', type: 'number', isOptional: true },
-  petVisible: { from: 'ui', type: 'boolean', isOptional: true },
-  uiZoomLevel: { from: 'ui', type: 'number', isOptional: false },
-  experimentalPet: { from: 'settings', type: 'boolean', isOptional: false },
+  petSize: { from: 'ui', type: 'number' },
+  petVisible: { from: 'ui', type: 'boolean' },
+  uiZoomLevel: { from: 'ui', type: 'number' },
+  experimentalPet: { from: 'settings', type: 'boolean' },
 };
 
 /** What failed is tried again this much later, also when the files look the same: it may have been a lock. */
@@ -151,7 +150,7 @@ export class OrcaPet {
   #readPosition() {
     const folder = path.join(orcaData(), 'Local Storage', 'leveldb');
     const files = namesIn(folder).filter((name) => /\.(log|ldb)$/.test(name));
-    this.#look('position', files.map((name) => stampOf(path.join(folder, name))).join(), () => {
+    this.#look('position', () => files.map((name) => stampOf(path.join(folder, name))).join(), () => {
       fs.readdirSync(folder); // says why there are no names
       const value = this.#latestPosition(folder, files)?.value;
       if (!value) {
@@ -169,9 +168,10 @@ export class OrcaPet {
   /**
    * Reads files that have changed. When that fails, Orca may be tidying up or keep a file locked, or it has changed for good: the
    * last values hold, and `check` tells.
-   * @param {'settings'|'position'} what @param {string} stamp of the files @param {() => void} read
+   * @param {'settings'|'position'} what @param {() => string} stampNow of the files @param {() => void} read
    */
-  #look(what, stamp, read) {
+  #look(what, stampNow, read) {
+    const stamp = attempt(stampNow);
     const last = this.#looks[what];
     const now = performance.now();
     if (stamp === last.stamp && (!last.problem || now - last.at < RETRY_MS)) return;
@@ -210,7 +210,7 @@ export class OrcaPet {
       const file = settingsFile(activeProfile(index));
       return [file, stampOf(file), commitsOf(file)].join();
     };
-    this.#look('settings', [stampOf(index), attempt(stamp)].join(), () => {
+    this.#look('settings', () => [stampOf(index), attempt(stamp)].join(), () => {
       const profile = activeProfile(index);
       const documents = documentsIn(settingsFile(profile));
       const { values, gone } = this.#valuesIn(documents, profile);
@@ -225,10 +225,10 @@ export class OrcaPet {
     const last = known?.profile === profile ? known.values : {};
     const values = { ...last };
     const gone = [];
-    for (const [key, { from, type, isOptional }] of Object.entries(KEYS)) {
+    for (const [key, { from, type }] of Object.entries(KEYS)) {
       const value = documents[from]?.[key];
       if (typeof value === type) values[key] = value;
-      else if (!isOptional || key in last || (value ?? null) !== null) gone.push(key);
+      else if (key in last || (value ?? null) !== null) gone.push(key);
     }
     if (known?.profile !== profile || Object.keys(values).some((key) => values[key] !== last[key])) this.#known.set({ profile, values });
     return { values, gone };
@@ -310,7 +310,7 @@ function inMemory() {
   return { get: () => last, set: (known) => void (last = known) };
 }
 
-/** For a stamp: the read itself says what is wrong. @param {() => string} stamp */
+/** Windows does not let every file be looked at while it is deleted. The read that follows says what is wrong. @param {() => string} stamp */
 function attempt(stamp) {
   try {
     return stamp();

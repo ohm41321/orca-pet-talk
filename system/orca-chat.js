@@ -25,15 +25,15 @@ const LOST_TOUCH = ['runtime_timeout', 'runtime_unavailable', 'operation_unknown
 /** A pet started from a terminal in Orca must not talk as the agent in that terminal. */
 const NOT_OURS = /^(ORCA_|ELECTRON_|CLAUDE|CODEX_|NODE_OPTIONS$)/i;
 
-/** Among the newest chats of all, one that has none of the ids it should have. Agents that are neither Claude nor Codex have a
- * `nativeId`, and the pet does not listen to them. */
+/** What one of the newest chats does not have. The pet listens to Claude and Codex only, and other agents have ids of their own. */
 const NOT_AS_KNOWN = `
   WITH newest AS (SELECT record_json AS record FROM agent_session_records ORDER BY rowid DESC LIMIT 20)
   SELECT 'providerHandleChain' AS gone FROM newest WHERE json_type(record, '$.providerHandleChain') IS NOT 'array'
   UNION SELECT 'updatedAt' FROM newest WHERE json_type(record, '$.updatedAt') IS NULL
   UNION SELECT 'handle.sessionId, handle.threadId' FROM newest, json_each(record, '$.providerHandleChain') h
     WHERE COALESCE(json_extract(h.value, '$.handle.sessionId'), json_extract(h.value, '$.handle.threadId')) IS NULL
-    AND (json_extract(h.value, '$.handle.provider') IN ('claude', 'codex') OR json_extract(h.value, '$.handle.nativeId') IS NULL)`;
+    AND (json_type(h.value, '$.handle') IS NOT 'object'
+      OR COALESCE(json_extract(h.value, '$.handle.provider'), json_extract(record, '$.provider')) IN ('claude', 'codex'))`;
 
 export class OrcaChat {
   #running;
@@ -71,9 +71,9 @@ export class OrcaChat {
     const chat = lastChat();
     if (!chat) return notTried('there is no chat yet to ask about');
     const shown = await this.#orca(['agent', 'show', chat, '--json']);
-    if (typeof shown?.ok !== 'boolean') return findingOf('answers', new Changed('orca agent show: no answer that can be read'));
-    if (!shown.ok) return notTried(`orca agent show: ${shown.error?.message}`);
-    return findingOf('answers', isPlaces(shown.result?.places) ? null : new Changed('orca agent show: places or their state are gone'));
+    const odd = shown ? oddityOf(shown) : 'orca agent show: no answer that can be read';
+    if (odd) return findingOf('answers', new Changed(odd));
+    return shown.ok ? findingOf('answers', null) : notTried(`orca agent show: ${shown.error?.message}`);
   }
 
   #checkRecords() {
@@ -114,18 +114,19 @@ export class OrcaChat {
   async send(text, chat, labels) {
     const shown = await this.#orca(['agent', 'show', chat, '--json']);
     if (!shown) return { kind: 'refused', why: labels.noReply };
-    if (shown.ok !== true) return { kind: 'refused', why: shown.error?.message ?? labels.unknown };
-    const { places } = shown.result ?? {};
-    // Without them nobody knows whether a question is open, and the answer would wait behind it unseen.
-    this.#judge(isPlaces(places) ? null : 'orca agent show: places or their state are gone');
-    if (!isPlaces(places)) return { kind: 'refused', why: labels.orcaChanged };
+    // Without the places nobody knows whether a question is open, and the answer would wait behind it unseen.
+    const odd = oddityOf(shown);
+    this.#judge(odd);
+    if (odd) return { kind: 'refused', why: labels.orcaChanged };
+    if (!shown.ok) return { kind: 'refused', why: shown.error?.message ?? labels.unknown };
+    const { places } = shown.result;
     if (places.some((/** @type {any} */ place) => ['waiting', 'blocked'].includes(place?.state))) return { kind: 'blocked' };
     // One argument, so an answer that starts with a dash is not read as an option.
     const reply = await this.#orca(['agent', 'send', '--id', chat, `--text=${text}`, '--json']);
     if (!reply || LOST_TOUCH.includes(reply.error?.code)) return { kind: 'unsure' };
-    if (reply.ok !== true) return { kind: 'refused', why: reply.error?.message ?? labels.unknown };
+    if (reply.ok === false) return { kind: 'refused', why: reply.error?.message ?? labels.unknown };
     const status = reply.result?.status;
-    if (typeof status !== 'string') this.#judge('orca agent send: status is gone');
+    if (reply.ok !== true || typeof status !== 'string') this.#judge('orca agent send: ok or status is gone');
     return { kind: status === 'accepted' ? 'sent' : 'unsure' };
   }
 
@@ -157,9 +158,14 @@ function lastChat() {
   }
 }
 
-/** @param {any} places none for a chat that is closed */
-function isPlaces(places) {
-  return Array.isArray(places) && places.every((place) => typeof place?.state === 'string');
+/** @param {any} shown what `orca agent show` answered @returns {string|null} what it should have said and did not */
+function oddityOf({ ok, result }) {
+  if (typeof ok !== 'boolean') return 'orca agent show: ok is gone';
+  if (!ok) return null;
+  const places = result?.places;
+  if (!Array.isArray(places)) return 'orca agent show: places is gone';
+  // A chat that is closed has no place.
+  return places.length && !places.some((place) => typeof place?.state === 'string') ? 'orca agent show: state is gone' : null;
 }
 
 /** @param {string} command @param {string[]} args @returns {Promise<string>} what it printed */
