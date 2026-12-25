@@ -61,7 +61,8 @@ projectOf(folder, home = os.homedir()) -> Project
  *    cwd: string, at: number, tookMs: number|null }} Stop */
 /** @typedef {{ type: 'stopped', stop: Stop } | { type: 'replied', session: string, calls: string[], at: number }} Happening */
 needsAnswer(stop); speechFor(stop, persona) -> Speech
-class OpenQuestions { isEmpty; add(stop); contains(session); replied(session, calls) -> boolean; isDue(now);
+canIgnore(speech) -> boolean                  // it is about a question that would come up again
+class OpenQuestions { isEmpty; add(stop); contains(session); replied(session, calls) -> boolean; ignore(session); isDue(now);
                       reminder(now, persona) -> { speech: Speech, level: number }|null; open(now, persona, shown) -> Speech|null }
 
 // core/chat-times.js        when the pet starts a chat by itself
@@ -106,7 +107,7 @@ orcaData(); mailbox(id); claudeProjects(); codexSessions()
 /** @typedef {{ window: Rect, above: Rect[], pid: number, exe: string }} OrcaWindow
  *    window: the page's area, without a title bar that is not part of the page. above: other apps' windows in front. */
 createOrcaWindows({ toDip = (rect) => rect }) -> {
-  find() -> OrcaWindow|null                   // null: Orca is not running, minimised, or on another desktop
+  find() -> OrcaWindow|null                   // null: Orca is not running, minimised, on another desktop, or on its way to one
   canSee: boolean                             // read it after find(). false: Orca runs, but on Wayland nobody may look at windows
   running() -> { pid: number, exe: string }|null   // works even when canSee is false. Never Orca's copy in the background
   strangerAt(pid) -> string                   // the program there, when it is called like Orca and is none this app knows
@@ -136,7 +137,7 @@ new OrcaWatch({ windows, parts: { check() -> Finding[] }[] })
   .look() -> { version: string, lost: Need[] }|null   // every half minute. null: Orca is closed. lost: gone for good
 
 // system/claude-cli.js
-new ClaudeCli({ folder, system, findPath, patienceMs })   // ends Claude with its children: on Windows npm's claude.cmd runs it below cmd.exe
+new ClaudeCli({ folder, system, findPath, patienceMs })   // ends Claude with its children: npm's claude.cmd, or a script of the owner's, runs it below itself
   .ask(prompt, signal) -> Promise<{ kind: 'said', text: string } | { kind: 'failed', why: string } | null>   // null: Claude Code is not installed
 
 // system/listener.js
@@ -155,8 +156,32 @@ new Consent({ persona, app, dialog, settingsFile, openHolder })
 // openHolder: on macOS only. A message box without a window stops the app there, so this one hangs on a clear point
 
 // app/pet-talk.js
-new PetTalk({ persona, manner: string, voiceFolder: string|null }).start() / .stop()
+new PetTalk({ persona, manner: string, voiceFolder: string|null }).start() / .stop() / .openMenu()
 ```
+
+## Windows of its own
+
+- **The bubble never takes the keyboard by itself.** On macOS and Windows its window may have the keyboard only while an answer is
+  written. Electron cannot switch that on Linux, so there an answer is written in a second window. The first one is out of the window
+  manager's hands (`focusable: false`): tiling ones leave it where it is, and a full-screen Orca does not cover it.
+- **The one that is shown last goes first when the other one is drawn**, not before, so the line does not flicker.
+- **A menu needs a window in front on Windows.** Windows tells an app about a click beside its menu only while the app is in front, so
+  the gear's menu opens on a small clear window that has the keyboard until then.
+- **A second start opens the menu.** GNOME shows no tray without an extension, and on Wayland there is no gear either.
+- **✕ and "Ignore".** ✕ closes a line; a question that is still open comes back with the reminders. "Ignore" is on questions and
+  reminders only, and forgets the question: no reminder, and a click on the pet does not bring it back.
+
+## What a window manager does not say
+
+- **Desktops on Linux.** `_NET_CURRENT_DESKTOP` is one number. i3 and others like it have a desktop for each monitor, so there a window
+  counts as shown when the X server says it is viewable. GNOME and KDE keep windows of other desktops mapped, so there it does not.
+- **NVIDIA's own driver under X11** leaves `dpms` in `/sys/class/drm` at `Off`. Its outputs are left out.
+- **Idle time on Wayland** counts only what happens over X windows. For reminders only a locked screen or a dark display means that
+  nobody is there. To start a chat, which costs something, it still has to say that the owner is active.
+- **Spaces on macOS.** While a full-screen window slides in or out, its place is that of no display and changes at every look. `find()`
+  is null for that moment.
+- **Clear windows on macOS.** Whether clicks go through a floating window cannot be asked without a permission. One that fills most of a
+  display, or has an alpha of 0, is taken for a clear one.
 
 ## The mailbox
 
@@ -240,4 +265,4 @@ One pet at a time. `install.js` with another one stops before it builds or chang
 settings; `--replace` says that this is wanted.
 
 The character travels inside the app: `character.json`, `persona.md` and `voice/` in `<resources>/character/`. The app answers a
-second start with `--quit` by closing, which is how the installer stops it.
+second start with `--quit` by closing, which is how the installer stops it. Any other second start opens the menu.

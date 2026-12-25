@@ -115,6 +115,22 @@ test('a notice stays quiet after the agent spoke', () => {
   assert.deepEqual(drain(queue, now + 91 * SECOND), ['done later']);
 });
 
+test('only the agent that spoke keeps its own notice quiet', () => {
+  const soon = now + 30 * SECOND;
+  const queue = queueOf(said('from a', { session: 'a' }), done('a', '/a', soon), done('b', '/a', soon));
+  assert.deepEqual(drain(queue, soon), ['from a', 'b'], 'another agent in the same folder has news');
+  // A session in the home folder is above every project.
+  assert.deepEqual(drain(queueOf(said('from home', { cwd: '/home/me', session: 'h' }), done('b', '/home/me/shop', soon)), soon), ['from home', 'b']);
+  assert.deepEqual(drain(queueOf(said('of unknown origin'), done('b', '/a', soon)), soon), ['of unknown origin'], 'then the folder has to do');
+  const moved = queueOf(said('from a', { cwd: '/elsewhere', session: 'a' }), done('a', '/a', soon));
+  assert.deepEqual(drain(moved, soon), ['from a'], 'wherever its shell is by now');
+});
+
+test('a line of the app itself keeps no notice quiet', () => {
+  const queue = queueOf(said('hello from the menu', { cwd: '' }), done('done', process.cwd(), now + SECOND), done('below', `${process.cwd()}/shop`, now + SECOND));
+  assert.deepEqual(drain(queue, now + SECOND), ['hello from the menu', 'done', 'below']);
+});
+
 test('the queue drops notices first and forgets old lines', () => {
   const queue = queueOf(done('n', '/n'), said('1'), said('2'), said('3'));
   assert.equal(queue.next(now)?.text, '1');

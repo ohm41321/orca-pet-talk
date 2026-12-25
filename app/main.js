@@ -76,6 +76,7 @@ function start(persona) {
   const petTalk = new PetTalk({ persona, manner, voiceFolder: join(folder, 'voice') });
   app.on('second-instance', (_event, _argv, _folder, data) => {
     if (/** @type {{ quit?: boolean }|null} */ (data)?.quit) app.quit();
+    else petTalk.openMenu();
   });
   app.on('before-quit', () => petTalk.stop());
   // The pet lives in the tray; its windows come and go.

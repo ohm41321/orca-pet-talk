@@ -33,6 +33,11 @@ export function needsAnswer(stop) {
   return stop.kind === 'question' || stop.kind === 'plan';
 }
 
+/** Whether the pet would bring this line up again: closing it is not enough for an owner who will not answer. @param {Speech} speech */
+export function canIgnore({ source }) {
+  return source === 'question' || source === 'reminder';
+}
+
 /**
  * @param {Stop} stop
  * @param {Persona} persona
@@ -89,6 +94,11 @@ export class OpenQuestions {
       ({ stop }) => stop.session !== session || (calls.length > 0 && (stop.call === null || !calls.includes(stop.call))),
     );
     return this.#open.length < before;
+  }
+
+  /** The owner does not want to hear of it again. @param {string} session */
+  ignore(session) {
+    this.#open = this.#open.filter(({ stop }) => stop.session !== session);
   }
 
   /** @param {number} now */

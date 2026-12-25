@@ -129,6 +129,22 @@ test('an answer stops the reminders', () => {
   assert.equal(questions.reminder(after(60), mochi), null);
 });
 
+test('a question that is ignored does not come up again, and the others do', () => {
+  const questions = new OpenQuestions();
+  questions.add(stop('question', { question: 'A or B?', session: 'a' }));
+  questions.add(stop('plan', { session: 'b', call: 'toolu_1' }));
+  questions.ignore('a');
+  assert.deepEqual([questions.contains('a'), questions.contains('b')], [false, true]);
+  assert.equal(questions.reminder(after(60), mochi)?.speech.session, 'b');
+  assert.equal(questions.isDue(after(60)), false);
+  assert.equal(questions.open(after(61), mochi, 'b'), null, 'a click on the pet does not bring it back either');
+  questions.ignore('b');
+  questions.ignore('never asked');
+  assert.equal(questions.isEmpty, true);
+  questions.add(stop('question', { question: 'C or D?', session: 'a', at: after(70) }));
+  assert.equal(questions.contains('a'), true, 'the next one of that chat is another question');
+});
+
 test('a session has one open question, the last one', () => {
   const questions = new OpenQuestions();
   questions.add(stop('question', { question: 'old?' }));

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -186,4 +187,42 @@ test('a choice holds even where it cannot be saved', (t) => {
   const settings = new Settings(join(file, 'below a file', 'settings.json'));
   settings.quiet = true;
   assert.equal(settings.quiet, true);
+});
+
+/** Another program holds the file for a moment, as a virus scanner does. @param {import('node:test').TestContext} t @param {number} times */
+function held(t, times, code = 'EPERM') {
+  const { renameSync } = fs;
+  const rename = t.mock.method(fs, 'renameSync', (/** @type {string} */ from, /** @type {string} */ to) => {
+    if (times-- > 0) throw Object.assign(new Error(`${code}: operation not permitted`), { code });
+    renameSync(from, to);
+  });
+  syncBuiltinESMExports();
+  t.after(() => (rename.mock.restore(), syncBuiltinESMExports()));
+  return rename;
+}
+
+test('a file that Windows holds for a moment costs no choice', (t) => {
+  for (const code of ['EPERM', 'EACCES', 'EBUSY']) {
+    const { file } = used(t, { chatsPerDay: 3, mayAskClaude: true });
+    held(t, 3, code);
+    const settings = new Settings(file, 'win32');
+    assert.equal(settings.mayAskClaude, true, 'the yes from before the restart counts');
+    settings.quiet = true;
+    assert.deepEqual([new Settings(file).mayAskClaude, new Settings(file).quiet], [true, true]);
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+});
+
+test('a file that stays held is given up soon, and elsewhere at once', (t) => {
+  for (const [platform, isPatient] of /** @type {const} */ ([['win32', true], ['linux', false]])) {
+    const { file } = used(t, { mayAskClaude: true });
+    const rename = held(t, Infinity);
+    const before = Date.now();
+    assert.equal(new Settings(file, platform).mayAskClaude, null);
+    assert.ok(Date.now() - before < 1500, 'the pet stands still meanwhile');
+    assert.equal(rename.mock.callCount() > 1, isPatient);
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
 });

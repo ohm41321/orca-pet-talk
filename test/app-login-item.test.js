@@ -67,6 +67,19 @@ test('on Linux it is a file in the autostart folder', (t) => {
     String.raw`Exec="/opt/100%% \\"pets\\" \\$HOME/PetTalk" "--ozone-platform=x11"`,
     '',
   ]);
+  // How a desktop's own list of login programs switches one off: the file stays.
+  const entry = readFileSync(file, 'utf8');
+  for (const off of ['Hidden=true', 'X-GNOME-Autostart-enabled=false', 'X-GNOME-Autostart-enabled = false ']) {
+    writeFileSync(file, `${entry}${off}\n`);
+    assert.equal(item.isOn, false, off);
+  }
+  for (const on of ['Hidden=false', 'X-GNOME-Autostart-enabled=true', '#Hidden=true', '[Desktop Action x]\nHidden=true']) {
+    writeFileSync(file, `${entry}${on}\n`);
+    assert.equal(item.isOn, true, on);
+  }
+  writeFileSync(file, `${entry}Hidden=true\n`);
+  item.isOn = true;
+  assert.equal(item.isOn, true, 'the menu can switch it on again');
   item.isOn = false;
   assert.equal(existsSync(file), false);
   item.isOn = false;
