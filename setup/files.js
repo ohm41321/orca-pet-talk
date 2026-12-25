@@ -163,7 +163,7 @@ export async function replace(file, content, like = null, mode = 0o644) {
     if (!like) fs.chmodSync(draft, mode); // whatever the umask says
     await rename(draft, file);
   } finally {
-    fs.rmSync(draft, { force: true });
+    await remove(draft);
   }
 }
 
@@ -182,9 +182,13 @@ export async function rename(from, to) {
   }
 }
 
-/** For the same reason Windows gets some time to let go. @param {string} file or a folder with all that is in it */
+/**
+ * For the same reason Windows gets some time to let go. Not `rmSync`: there Node 24.0 to 24.13 leaves everything with a letter like
+ * ข or é in its path where it is, and says nothing.
+ * @param {string} file or a folder with all that is in it
+ */
 export function remove(file) {
-  fs.rmSync(file, { recursive: true, force: true, maxRetries: process.platform === 'win32' ? 10 : 0, retryDelay: 200 });
+  return fs.promises.rm(file, { recursive: true, force: true, maxRetries: process.platform === 'win32' ? 10 : 0, retryDelay: 200 });
 }
 
 /** @param {unknown} error @returns {string} */

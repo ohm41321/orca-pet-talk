@@ -9,7 +9,7 @@ import { run } from './setup/run.js';
 
 await run(import.meta.filename, { most: 1 }, async ([id]) => {
   if (id && !isId(id)) throw new SetupError(`${id} is not a pet's id. An id is the first part of the command, "mochi" for mochi-say.`);
-  remove(workshop()); // left by a run that was interrupted
+  await remove(workshop()); // left by a run that was interrupted
   const pets = id ? [id] : findPets();
   if (!pets.length) throw new SetupError('No pet is installed.');
 

@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
+import childProcess from 'node:child_process';
 import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import test from 'node:test';
 import { commandOf } from '../setup/commands.js';
-import { desktopEntry } from '../setup/menu.js';
-import { commands } from '../setup/places.js';
-import { startArguments } from '../setup/processes.js';
+import { addToMenu, desktopEntry, stillOff } from '../setup/menu.js';
+import { commands, menu, programOf } from '../setup/places.js';
+import { start, startArguments } from '../setup/processes.js';
 import { fillRules, isOurRules, windowsRule } from '../setup/rules.js';
-import { newHome } from './setup-home.js';
+import { newHome, newId } from './setup-home.js';
 
 const template = fs.readFileSync(path.join(import.meta.dirname, '..', 'agent', 'rules.md'), 'utf8');
 
@@ -41,6 +43,8 @@ test('the short command is only used when its folder is on PATH', (t) => {
   t.after(() => { process.env.PATH = before; });
   process.env.PATH = [path.join('somewhere', 'else'), `${commands()}${path.sep}`].join(path.delimiter);
   assert.equal(commandOf('mochi').command, 'mochi-say');
+  // Git Bash may have that folder on its PATH where the agents' PowerShell does not.
+  if (process.platform === 'win32') assert.match(commandOf('mochi').powershell, /^& "[A-Z]:\/[^\\]*\/\.local\/bin\/mochi-say\.cmd"$/);
   process.env.PATH = [commands() + '2', ''].join(path.delimiter);
   const { command, powershell, typed } = commandOf('mochi');
   if (process.platform === 'win32') {
@@ -65,4 +69,45 @@ test('a desktop entry survives an odd path', () => {
   assert.match(entry, /^\[Desktop Entry\]\nType=Application\nName=ขนม Pet Talk\n/);
   // A backslash of the command line is written twice in the file.
   assert.ok(entry.includes(String.raw`Exec="/home/a b\\$c/100%%/\\"x\\"\\\\y/PetTalk" --ozone-platform=x11` + '\n'), entry);
+});
+
+test('an update leaves the pet off at login where the desktop switched it off', () => {
+  const entry = desktopEntry('Mochi', '/new/PetTalk', []);
+  const before = desktopEntry('Mochi', '/old/PetTalk', []);
+  assert.equal(stillOff(entry, before), entry);
+  assert.equal(stillOff(entry, `${before}Hidden=true\nX-GNOME-Autostart-enabled=false\nX-Other=1\n`), `${entry}Hidden=true\nX-GNOME-Autostart-enabled=false\n`);
+});
+
+test('the Start menu finds an app in a folder with a Thai name', { skip: process.platform !== 'win32' && 'needs Windows' }, async (t) => {
+  // The machines that run this have no Thai code page, so WScript.Shell alone would write question marks.
+  const { at } = newHome(t);
+  const home = at('สมชาย');
+  Object.assign(process.env, { USERPROFILE: home, APPDATA: path.join(home, 'Roaming') });
+  const pet = { id: newId(), name: 'ขนม' };
+  const app = path.join(home, 'Programs', `${pet.id}-pet-talk`);
+  fs.mkdirSync(app, { recursive: true });
+  fs.writeFileSync(programOf(app), '');
+  await addToMenu(pet, app);
+  await addToMenu(pet, app); // an update
+  assert.deepEqual(fs.readdirSync(menu()), ['ขนม Pet Talk.lnk']);
+  const link = fs.readFileSync(path.join(menu(), 'ขนม Pet Talk.lnk'));
+  assert.ok(link.includes(Buffer.from('สมชาย', 'utf16le')), 'the whole path is in it');
+});
+
+test('on macOS the app starts as an app, also from an editor that runs its own program as Node', { skip: process.platform !== 'darwin' && 'needs macOS' }, async (t) => {
+  t.after(() => { delete process.env.ELECTRON_RUN_AS_NODE; });
+  process.env.ELECTRON_RUN_AS_NODE = '1';
+  const app = '/nowhere/Mochi Pet Talk.app';
+  const calls = t.mock.method(childProcess, 'execFileSync', () => `123 ${programOf(app)}\n`);
+  syncBuiltinESMExports();
+  try {
+    await start(app);
+  } finally {
+    calls.mock.restore();
+    syncBuiltinESMExports();
+  }
+  const [program, args, options] = calls.mock.calls[0].arguments;
+  assert.deepEqual([program, args], ['/usr/bin/open', ['-g', app]]);
+  assert.ok(options?.env?.PATH);
+  assert.ok(!('ELECTRON_RUN_AS_NODE' in options.env));
 });

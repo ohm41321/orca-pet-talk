@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { recordings } from './core/persona.js';
 import { findCharacter, readCharacter } from './setup/characters.js';
-import { SetupError, rename } from './setup/files.js';
+import { SetupError, remove, rename } from './setup/files.js';
 import { run } from './setup/run.js';
 
 await run(import.meta.filename, { least: 2, most: 2 }, async ([character, command]) => {
@@ -25,14 +25,14 @@ await run(import.meta.filename, { least: 2, most: 2 }, async ([character, comman
   for (const { file, text } of recordings(persona)) {
     // Under another name first: a recording from last time must not pass for a new one.
     const draft = path.join(voice, `new-${file}.m4a`);
-    fs.rmSync(draft, { force: true });
+    await remove(draft);
     try {
       const { status, signal, error } = runIn(command, { LINE: text, OUT: draft });
       if (status !== 0) throw new SetupError(`${file}: the command failed (${error?.message ?? signal ?? `exit ${status}`})`);
       if (!fs.statSync(draft, { throwIfNoEntry: false })?.size) throw new SetupError(`${file}: the command wrote nothing to OUT`);
       await rename(draft, path.join(voice, `${file}.m4a`));
     } finally {
-      fs.rmSync(draft, { force: true });
+      await remove(draft);
     }
     console.log(`${file}.m4a  ${text}`);
   }

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { SetupError, blocksIn, checkEdit, edit, withBlock, withLine, withoutBlock, withoutLine } from '../setup/files.js';
+import { SetupError, blocksIn, checkEdit, edit, remove, withBlock, withLine, withoutBlock, withoutLine } from '../setup/files.js';
 import { newHome } from './setup-home.js';
 
 const START = '<!-- mochi-pet:start -->';
@@ -141,3 +141,13 @@ function link(t, to, from) {
     return false;
   }
 }
+
+test('a folder is removed with all that is in it, also under a Thai name', async (t) => {
+  const { at } = newHome(t, 'ขนม', path.join('ขนม', 'ข้างใน'));
+  fs.writeFileSync(at('ขนม', 'ข้างใน', 'ไฟล์'), 'x');
+  await remove(at('ขนม', 'ข้างใน', 'ไฟล์'));
+  assert.ok(!fs.existsSync(at('ขนม', 'ข้างใน', 'ไฟล์')));
+  await remove(at('ขนม'));
+  assert.ok(!fs.existsSync(at('ขนม')));
+  await remove(at('ขนม')); // gone already
+});

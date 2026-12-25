@@ -31,7 +31,8 @@ export async function writeCommand(id) {
 }
 
 /**
- * How the command is written. The short name works only when its folder is on PATH.
+ * How the command is written. The short name works only when its folder is on PATH. PowerShell always gets the whole path: Git Bash may
+ * have the folder on a PATH of its own, and this may be running there.
  * @param {string} id
  * @returns {{ command: string, powershell: string, typed: string }} for the agents' sh, for their PowerShell, and for the
  *    owner's own terminal
@@ -40,16 +41,20 @@ export function commandOf(id) {
   const same = (/** @type {string} */ folder) => (isWindows ? path.resolve(folder).toLowerCase() : path.resolve(folder));
   const isOnPath = (process.env.PATH ?? '').split(path.delimiter).some((each) => each && same(each) === same(commands()));
   const name = `${id}-say`;
-  if (isOnPath) return { command: name, powershell: name, typed: name };
-  if (!isWindows) return { command: `~/.local/bin/${name}`, powershell: '', typed: `~/.local/bin/${name}` };
+  if (!isWindows) {
+    const command = isOnPath ? name : `~/.local/bin/${name}`;
+    return { command, powershell: '', typed: command };
+  }
 
   const file = path.join(commands(), name);
   const slashes = file.replaceAll('\\', '/');
+  // Without .cmd PowerShell would take the file meant for Git Bash, which it cannot run.
+  const powershell = `& "${slashes}.cmd"`;
+  if (isOnPath) return { command: name, powershell, typed: name };
   const hasSpaces = /[^\w:.\\/~-]/.test(file);
   return {
     command: hasSpaces ? `"${slashes}"` : slashes,
-    // Without .cmd PowerShell would take the file meant for Git Bash, which it cannot run.
-    powershell: `& "${slashes}.cmd"`,
+    powershell,
     typed: hasSpaces ? `& "${file}.cmd"` : `${file}.cmd`,
   };
 }
