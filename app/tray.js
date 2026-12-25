@@ -2,6 +2,7 @@
 
 import { Menu, Notification, Tray } from 'electron';
 import { join } from 'node:path';
+import { openMenu } from './page.js';
 
 /** @import { MenuEntry } from './pet-talk.js' */
 
@@ -9,6 +10,7 @@ export class PetTray {
   #tray;
   #menu;
   #name;
+  #isOpen = false;
 
   /** @param {{ name: string, menu: () => MenuEntry[] }} options */
   constructor({ name, menu }) {
@@ -24,6 +26,13 @@ export class PetTray {
 
   refresh() {
     this.#tray.setContextMenu(Menu.buildFromTemplate(this.#menu()));
+  }
+
+  /** The same menu without the cat: GNOME shows none unless it has an extension for it. */
+  open() {
+    if (this.#isOpen) return;
+    this.#isOpen = true;
+    openMenu(this.#menu(), { closed: () => (this.#isOpen = false) });
   }
 
   /** A message of the system, for when the pet itself cannot be seen. @param {string} text */

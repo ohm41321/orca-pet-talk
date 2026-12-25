@@ -6,6 +6,7 @@ import { ChatTimes } from '../core/chat-times.js';
 import { systemPrompt } from '../core/mind.js';
 import { labelsOf } from '../core/persona.js';
 import { ClaudeCli } from '../system/claude-cli.js';
+import { isWayland } from '../system/linux.js';
 import { Listener } from '../system/listener.js';
 import { isMicrophoneOn } from '../system/microphone.js';
 import { leftButton } from '../system/mouse.js';
@@ -41,8 +42,8 @@ export function createParts({ persona, manner, voiceFolder, petTalk }) {
   const settingsFile = join(app.getPath('userData'), 'settings.json');
   const settings = new Settings(settingsFile);
 
-  /** @param {number} seconds without a touch of mouse or keyboard */
-  const isHere = (seconds) => !windows.isDisplayAsleep() && !['idle', 'locked'].includes(powerMonitor.getSystemIdleState(seconds));
+  /** @param {number} seconds without a touch of mouse or keyboard @param {string[]} [gone] */
+  const isHere = (seconds, gone = ['idle', 'locked']) => !windows.isDisplayAsleep() && !gone.includes(powerMonitor.getSystemIdleState(seconds));
 
   const pet = new OrcaPet({
     windows,
@@ -67,15 +68,17 @@ export function createParts({ persona, manner, voiceFolder, petTalk }) {
     bubble: new BubbleWindow({
       persona,
       focusOrca: () => windows.focus(),
-      on: { click: () => petTalk.click(), close: () => petTalk.close(), send: (draft) => petTalk.send(draft) },
+      on: { click: () => petTalk.click(), close: () => petTalk.close(), ignore: () => petTalk.ignore(), send: (draft) => petTalk.send(draft) },
     }),
     gear: new GearWindow({ label: labels.settings, language: persona.language, menu }),
     tray: new PetTray({ name, menu }),
     voice: new Voice({ folder: voiceFolder, player: new PagePlayer(), isMicrophoneOn }),
     loginItem: new LoginItem({ persona, app, showError: (message) => dialog.showErrorBox(name, message) }),
     owner: {
-      // A computer left on at night has nobody to remind.
-      isHere: () => isHere(AWAY_SECONDS),
+      // A computer left on at night has nobody to remind. On Wayland the idle time comes from the X server beside it, which hears of
+      // mouse and keyboard only over X windows: an owner who works anywhere else would seem to be gone.
+      isHere: () => isHere(AWAY_SECONDS, isWayland() ? ['locked'] : undefined),
+      // Also there: a chat costs something, so not knowing is a no.
       isActive: () => isHere(PAUSED_SECONDS),
       // Only a bubble is at stake here, so not knowing is no reason to stay silent for good.
       isInCall: () => isMicrophoneOn().catch(() => false),

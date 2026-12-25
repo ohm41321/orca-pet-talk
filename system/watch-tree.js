@@ -7,6 +7,10 @@ import path from 'node:path';
 const RECENT_MS = 120_000;
 /** A program may still have a file open that it wrote to this long ago. */
 const IN_USE_MS = 14 * 24 * 3600_000;
+/** After so many looks every file that is older than that was looked at once. */
+const LOOKS_AT_ASLEEP = 15;
+/** The system has no watches left. */
+const NO_ROOM = ['ENOSPC', 'EMFILE'];
 
 export class TreeWatcher {
   #root;
@@ -23,6 +27,10 @@ export class TreeWatcher {
   #settling = new Map();
   /** How long the files were that may still be open. @type {Map<string, number>} */
   #sizes = new Map();
+  /** How long the files were that nobody wrote to for weeks. The one that was looked at last is at the end. @type {Map<string, number>} */
+  #asleep = new Map();
+  /** Folders there was no room to watch, with their level. @type {Map<string, number>} */
+  #unwatched = new Map();
   /** @type {NodeJS.Timeout|undefined} */
   #timer;
   /** Which folder is being watched: a new one with the same name is another folder. */
@@ -74,14 +82,44 @@ export class TreeWatcher {
       this.#forget(this.#root);
       this.#identity = identity;
       this.#sizes.clear();
+      this.#asleep.clear();
       if (identity) this.#watch(this.#root, 0);
       if (isLate) this.#catchUp(this.#root, 0);
-      if (this.#staysOpen) for (const file of this.#filesIn(this.#root, 0, IN_USE_MS)) this.#sizes.set(file, sizeOf(file));
+      if (this.#staysOpen) {
+        for (const file of this.#filesIn(this.#root, 0, IN_USE_MS)) this.#sizes.set(file, sizeOf(file));
+        for (const file of this.#filesIn(this.#root, 0, Infinity)) if (!this.#sizes.has(file)) this.#asleep.set(file, sizeOf(file));
+      }
     }
+    this.#watchTheRest();
     for (const [file, size] of this.#sizes) {
       const now = sizeOf(file);
       if (now < 0) this.#sizes.delete(file);
       else if (now !== size) this.#touch(file);
+    }
+    this.#lookAtAsleep();
+  }
+
+  /** A session can be resumed after weeks. There may be thousands of such files, so each time it is the turn of a few. */
+  #lookAtAsleep() {
+    const turn = [...this.#asleep].slice(0, Math.ceil(this.#asleep.size / LOOKS_AT_ASLEEP));
+    for (const [file, size] of turn) {
+      this.#asleep.delete(file);
+      const now = sizeOf(file);
+      if (now < 0 || this.#sizes.has(file)) continue;
+      if (now === size) this.#asleep.set(file, size);
+      else this.#touch(file);
+    }
+  }
+
+  /** There may be room again. */
+  #watchTheRest() {
+    for (const [folder, level] of [...this.#unwatched]) {
+      this.#unwatched.delete(folder);
+      if (!isFolder(folder)) continue;
+      this.#watch(folder, level);
+      // Where there is none for this one, there is none for the others.
+      if (this.#unwatched.has(folder)) return;
+      this.#catchUp(folder, level);
     }
   }
 
@@ -90,6 +128,8 @@ export class TreeWatcher {
     try {
       const watcher = fs.watch(folder, { recursive: this.#isRecursive }, (event, name) => {
         if (name) this.#seen(path.join(folder, name), level, event);
+        // Too much changed at once for Windows to say what.
+        else this.#catchUp(folder, level);
       });
       // Windows reports a removed folder this way.
       watcher.on('error', () => this.#forget(folder));
@@ -101,7 +141,10 @@ export class TreeWatcher {
     } catch (error) {
       // The folder went away again, or the system has no watches left.
       this.#forget(folder);
-      if (this.#hasComplained || /** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') return;
+      const code = /** @type {NodeJS.ErrnoException} */ (error).code ?? '';
+      // The root is tried again anyway, because it has no identity now.
+      if (level > 0 && NO_ROOM.includes(code)) this.#unwatched.set(folder, level);
+      if (this.#hasComplained || code === 'ENOENT') return;
       this.#hasComplained = true;
       console.error(`${folder} cannot be watched:`, error);
     }
@@ -160,6 +203,7 @@ export class TreeWatcher {
       watcher.close();
       this.#watchers.delete(watched);
     }
+    for (const waiting of this.#unwatched.keys()) if (waiting === folder || waiting.startsWith(folder + path.sep)) this.#unwatched.delete(waiting);
     if (folder === this.#root) this.#identity = '';
   }
 }

@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { bytesOf, menu, namesIn, programOf, settings } from './places.js';
 import { powershell, startArguments } from './processes.js';
-import { rename, replace } from './files.js';
+import { remove, rename, replace } from './files.js';
 
 const isWindows = process.platform === 'win32';
 const isLinux = process.platform === 'linux';
@@ -28,6 +28,39 @@ Categories=Utility;
 `;
 }
 
+/** What the desktop wrote into the autostart file to switch the app off stays in the new one. @param {string} entry @param {string} before */
+export function stillOff(entry, before) {
+  return entry + (before.match(/^(Hidden|X-GNOME-Autostart-enabled)[ \t]*=.*$/gm) ?? []).map((line) => `${line}\n`).join('');
+}
+
+/**
+ * WScript.Shell writes only letters of the system's own code page, so a home folder with a Thai name can become question marks or
+ * an error. Shell.Application writes them all, but only into a shortcut that is there already.
+ */
+const MAKE_SHORTCUT = `
+$shell = New-Object -ComObject WScript.Shell
+try {
+  $link = $shell.CreateShortcut($env:PET_LINK)
+  $link.TargetPath = $env:PET_PROGRAM
+  $link.WorkingDirectory = $env:PET_FOLDER
+  $isRight = (Test-Path -LiteralPath $link.TargetPath) -and (Test-Path -LiteralPath $link.WorkingDirectory)
+  if ($isRight) { $link.Save() }
+} catch { $isRight = $false }
+if (-not $isRight) {
+  $name = [guid]::NewGuid().ToString() + '.lnk'
+  $draft = Join-Path $env:ProgramData $name
+  try {
+    $link = $shell.CreateShortcut($draft)
+    $link.TargetPath = Join-Path $env:SystemRoot 'explorer.exe'
+    $link.Save()
+    $link = (New-Object -ComObject Shell.Application).NameSpace($env:ProgramData).ParseName($name).GetLink
+    $link.Path = $env:PET_PROGRAM
+    $link.WorkingDirectory = $env:PET_FOLDER
+    $link.Save()
+    [IO.File]::Copy($draft, $env:PET_LINK, $true)
+  } finally { Remove-Item -LiteralPath $draft -Force -ErrorAction SilentlyContinue }
+}`;
+
 /** @param {string} id */
 const desktopFile = (id) => path.join(menu(), `${id}-pet-talk.desktop`);
 /** @param {string} id */
@@ -48,18 +81,16 @@ export async function addToMenu({ id, name }, app) {
     const entry = desktopEntry(name, programOf(app), startArguments(app));
     fs.mkdirSync(menu(), { recursive: true });
     await replace(desktopFile(id), entry);
-    if (fs.existsSync(autostartFile(id))) await replace(autostartFile(id), entry);
+    const before = bytesOf(autostartFile(id));
+    if (before !== null) await replace(autostartFile(id), stillOff(entry, before));
   }
   if (isWindows) {
     fs.mkdirSync(menu(), { recursive: true });
-    for (const old of shortcuts(id)) fs.rmSync(old, { force: true });
     const draft = path.join(menu(), `${id}-pet-talk.lnk`);
-    powershell(
-      '$link = (New-Object -ComObject WScript.Shell).CreateShortcut($env:PET_LINK); $link.TargetPath = $env:PET_PROGRAM; '
-      + '$link.WorkingDirectory = $env:PET_FOLDER; $link.Save()',
-      { PET_LINK: draft, PET_PROGRAM: programOf(app), PET_FOLDER: os.homedir() },
-    );
-    await rename(draft, path.join(menu(), `${name} Pet Talk.lnk`)); // WScript.Shell cannot save under a Thai name
+    const old = shortcuts(id).filter((file) => file !== draft);
+    powershell(MAKE_SHORTCUT, { PET_LINK: draft, PET_PROGRAM: programOf(app), PET_FOLDER: os.homedir() });
+    for (const file of old) await remove(file);
+    await rename(draft, path.join(menu(), `${name} Pet Talk.lnk`));
   }
 }
 

@@ -106,8 +106,8 @@ const QUIET_AFTER_AGENT_MS = 90_000;
 export class SpeechQueue {
   /** @type {Speech[]} */
   #waiting = [];
-  /** When an agent last spoke, by its folder. @type {Map<string, number>} */
-  #lastAgentLine = new Map();
+  /** Who spoke in the last moments. @type {Pick<Speech, 'session'|'cwd'|'at'>[]} */
+  #lastAgentLines = [];
 
   get isEmpty() {
     return this.#waiting.length === 0;
@@ -116,7 +116,10 @@ export class SpeechQueue {
   /** @param {Speech} speech */
   add(speech) {
     if (speech.source === 'agent') {
-      this.#lastAgentLine.set(speech.cwd, speech.at);
+      const { session, cwd, at } = speech;
+      this.#lastAgentLines = this.#lastAgentLines.filter((line) => at - line.at < QUIET_AFTER_AGENT_MS);
+      // The app's own lines come from no folder, and no agent has said anything with them.
+      if (cwd) this.#lastAgentLines.push({ session, cwd, at });
     } else if (speech.source === 'own') {
       this.#waiting = this.#waiting.filter((other) => other.source !== 'own');
     } else {
@@ -193,9 +196,10 @@ export class SpeechQueue {
     this.#waiting = this.#waiting.filter((speech) => speech.source !== source);
   }
 
-  /** @param {Speech} speech */
+  /** Several agents can be at work in one folder, so the folder counts only where a session is not known. @param {Speech} speech */
   #agentJustSpoke(speech) {
-    return [...this.#lastAgentLine].some(([folder, at]) => speech.at - at < QUIET_AFTER_AGENT_MS && sameWork(folder, speech.cwd));
+    return this.#lastAgentLines.some(({ session, cwd, at }) => speech.at - at < QUIET_AFTER_AGENT_MS
+      && (session && speech.session ? session === speech.session : sameWork(cwd, speech.cwd)));
   }
 
   /** @param {number} now */

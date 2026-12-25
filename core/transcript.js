@@ -47,6 +47,8 @@ function claudeReply(line) {
   const entry = parse(line);
   if (entry?.type !== 'user' || entry.isSidechain === true || entry.isMeta === true || entry.isCompactSummary === true) return null;
   if (entry.origin?.kind === 'task-notification') return null;
+  // From a script. Not a list of where people are: the owner may go on with a chat in an editor, and not to hear them would be worse.
+  if (text(entry.entrypoint).startsWith('sdk-')) return null;
   const at = time(entry.timestamp);
   const content = entry.message?.content;
   if (typeof entry.sessionId !== 'string' || at === null || content === undefined) return null;

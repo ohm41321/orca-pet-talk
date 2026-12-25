@@ -78,6 +78,7 @@ To [update, change or remove it](#update-change-or-remove), see below.
 - **Six moods.** `happy` `sulky` `shocked` `thinking` `worried` `curious`: the agent picks one that fits, and it colours the bubble.
 - **Important things stay.** A question, trouble, a reminder, the pet's own chat and any line with `--keep` stay until you answer
   or press ✕. Other lines go after 8 to 25 seconds, depending on their length.
+- **Not worth an answer?** "Ignore" on a question ends its reminders for good. ✕ only closes it for now.
 - **Answers go to the chat that spoke.** A busy chat reads yours after its current turn. A question with buttons has to be answered in
   the chat itself.
 - **Reminders.** A question the app finds in your agent's chat comes back while you have not answered it: after 10 minutes, then
@@ -87,7 +88,8 @@ To [update, change or remove it](#update-change-or-remove), see below.
   it. Questions can be opened like that for a day. With no other one open, and for a drag, it says one of its `poked` or `dragged`
   lines; what was on screen comes back after that. While you drag it, the bubble stays on its head.
 - **One menu.** Point at the pet and click the gear at its feet, or use the cat in the menu bar or system tray: a chat, a test
-  line, a break, open at login, and the voice if you have added one.
+  line, a break, open at login, and the voice if you have added one. No gear and no cat, as on GNOME with Wayland? Start the app again
+  from the list of apps, and the menu opens.
 
 ## Your own pet, with your own system prompt
 
@@ -139,7 +141,8 @@ node install.js mochi                                # then switch "Voice" on in
 The command runs once per fixed line, with the text in `LINE` and the file to write in `OUT` (on Windows write `!LINE!` and `!OUT!`).
 You can also put recordings into the
 character's `voice/` folder by hand (`finished-1.m4a`, `question-1.mp3`, `reminder-1.wav`, ...). The pet keeps quiet while an app
-uses the microphone, while the screen is locked, and after half an hour without a touch of mouse or keyboard.
+uses the microphone, while the screen is locked, and after half an hour without a touch of mouse or keyboard (on Wayland nobody tells
+it about that half hour).
 
 ## A chat now and then
 

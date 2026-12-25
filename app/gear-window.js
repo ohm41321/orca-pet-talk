@@ -1,7 +1,7 @@
 // A small settings button at the pet's feet. It opens the same menu as the cat in the tray.
 
 import { Menu } from 'electron';
-import { openFloatingPage } from './page.js';
+import { openFloatingPage, openMenu } from './page.js';
 
 /** @import { BrowserWindow } from 'electron' */
 /** @import { Rect } from '../core/placement.js' */
@@ -67,11 +67,15 @@ export class GearWindow {
     window.webContents.on('did-finish-load', () => window.webContents.send('state', { label: this.#label, language: this.#language }));
     window.webContents.ipc.on('open', () => {
       this.#isMenuOpen = true;
-      const callback = () => {
+      const closed = () => {
         this.#isMenuOpen = false;
         this.#menuClosedAt = performance.now();
       };
-      Menu.buildFromTemplate(this.#menu()).popup({ window, x: 0, y: SIDE + 4, callback });
+      const below = SIDE + 4;
+      if (process.platform === 'win32') {
+        const { x, y } = window.getBounds();
+        openMenu(this.#menu(), { at: { x, y: y + below }, closed });
+      } else Menu.buildFromTemplate(this.#menu()).popup({ window, x: 0, y: below, callback: closed });
     });
     return window;
   }

@@ -96,6 +96,9 @@ test('the owner replies to Claude', () => {
   assert.equal(user('what was said before', { isCompactSummary: true }), null, 'nobody answered');
   assert.notEqual(user('เอาเลย', { origin: { kind: 'human' } }), null);
   assert.equal(user('to a subagent', { isSidechain: true }), null);
+  // The owner may go on with a chat somewhere else, as in an editor.
+  for (const entrypoint of ['orca', 'cli', 'claude-vscode', 'something-new']) assert.deepEqual(user('เอาเลย', { entrypoint }), replied);
+  for (const entrypoint of ['sdk-cli', 'sdk-ts']) assert.equal(user('from a script', { entrypoint }), null, 'nobody looks at that session');
 });
 
 test('Codex', () => {

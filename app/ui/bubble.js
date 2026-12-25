@@ -19,6 +19,7 @@ const field = element('field', HTMLTextAreaElement);
 const send = element('send', HTMLButtonElement);
 const answer = element('answer', HTMLButtonElement);
 const answerInChat = element('answer-in-chat', HTMLElement);
+const ignore = element('ignore', HTMLButtonElement);
 const close = element('close', HTMLButtonElement);
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const unsaid = new Highlight();
@@ -40,7 +41,8 @@ bridge.on('state', (/** @type {BubbleState} */ next) => {
     bridge.send('size', next.line, { size: next.size, ...size });
   }
   draw(next);
-  if (next.answer === 'writing' && last?.answer !== 'writing') field.focus();
+  // On Linux the window for writing is still a single point then. The page would scroll to the field, and stay like that.
+  if (next.answer === 'writing' && (last?.answer !== 'writing' || next.line !== last.line)) field.focus({ preventScroll: true });
   if (next.answer !== 'closed') stopTyping();
   if (next.isShown) type();
 });
@@ -77,7 +79,7 @@ function stopTyping() {
 }
 
 /** @param {BubbleState} next */
-function fill({ language, labels, speaker, mood, project, hint, canClose, answer: answering, why }) {
+function fill({ language, labels, speaker, mood, project, hint, canIgnore, canClose, answer: answering, why }) {
   document.documentElement.lang = language;
   bubble.dataset.mood = mood ?? '';
   bubble.classList.toggle('answering', answering !== 'closed');
@@ -99,6 +101,9 @@ function fill({ language, labels, speaker, mood, project, hint, canClose, answer
   answer.hidden = hint !== 'answer' || answering !== 'closed';
   answerInChat.textContent = labels.answerInChat;
   answerInChat.hidden = hint !== 'answerInChat' || answering !== 'closed';
+  ignore.textContent = labels.ignore;
+  ignore.title = labels.ignoreDetail;
+  ignore.hidden = !canIgnore || answering !== 'closed';
   close.ariaLabel = labels.close;
   close.hidden = !canClose;
   element('footer', HTMLElement).hidden = !project && !canClose;
@@ -136,8 +141,9 @@ function tell(channel, value) {
 }
 
 bubble.addEventListener('click', ({ target }) => {
-  if (target instanceof Element && !target.closest('#form, #close')) tell('click');
+  if (target instanceof Element && !target.closest('#form, #ignore, #close')) tell('click');
 });
+ignore.addEventListener('click', () => tell('ignore'));
 close.addEventListener('click', () => tell('close'));
 form.addEventListener('submit', (event) => {
   event.preventDefault();

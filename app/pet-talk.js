@@ -4,7 +4,7 @@ import { openerPrompt, readThought, replyPrompt, TOPICS, WORK_TOPIC } from '../c
 import { fill, labelsOf } from '../core/persona.js';
 import { spriteRect } from '../core/placement.js';
 import { createSpeech, isSettled, messageFor, secondsOf, SpeechQueue, tidy } from '../core/speech.js';
-import { needsAnswer, OpenQuestions, speechFor } from '../core/stop.js';
+import { canIgnore, needsAnswer, OpenQuestions, speechFor } from '../core/stop.js';
 import { Touches } from '../core/touch.js';
 import { Workday } from '../core/workday.js';
 
@@ -33,7 +33,7 @@ import { Workday } from '../core/workday.js';
  * What the pet works with. `parts.js` makes the real ones, tests bring their own.
  * - `pet.moved`: the owner drags it or has put it down. Orca's files say so only later. Answers where it is now.
  * - `orca.look`: what of Orca the pet can no longer use for good. Null while Orca is closed. `version` changes with its updates.
- * - `tray.tell`: a message of the system, where the pet itself cannot be seen.
+ * - `tray.tell`: a message of the system, where the pet itself cannot be seen. `open`: its menu, where the tray cannot be seen.
  * - `bubble.bounds`: null until it is drawn and on the screen.
  * - `bubble.isBusy`: the keyboard is in the field, or there is something written in it.
  * - `gear.takes`: a click there is not for the pet.
@@ -53,7 +53,7 @@ import { Workday } from '../core/workday.js';
  *   bubble: { readonly bounds: Rect|null, readonly isBusy: boolean, say(speech: Speech, canAnswer: boolean, isTyped?: boolean): void,
  *     answer(answer: Answer, why?: string): void, place(place: Place): void, show(): void, hide(): void, destroy(): void },
  *   gear: { readonly isVisible: boolean, takes(point: { x: number, y: number }): boolean, show(pet: Rect): void, hide(): void, destroy(): void },
- *   tray: { refresh(): void, tell(text: string): void, destroy(): void },
+ *   tray: { refresh(): void, open(): void, tell(text: string): void, destroy(): void },
  *   voice: { readonly hasLines: boolean, isFree(): Promise<boolean>, say(line: VoiceLine, level?: number): void, stop(): void },
  *   chatTimes: ChatTimes,
  *   settings: { quiet: boolean, aloud: boolean, readonly chatsPerDay: number|null, readonly mayAskClaude: boolean|null,
@@ -176,9 +176,14 @@ export class PetTalk {
     this.#following?.stop();
     if (!this.#parts) return;
     const { listener, voice, bubble, gear, tray } = this.#parts;
-    listener.stop();
-    voice.stop();
-    for (const part of [bubble, gear, tray]) part.destroy();
+    // One that cannot end must not leave the bubble open: its window would keep the whole app from closing.
+    for (const end of [() => listener.stop(), () => voice.stop(), () => bubble.destroy(), () => gear.destroy(), () => tray.destroy()]) {
+      try {
+        end();
+      } catch (error) {
+        console.error('the pet does not end cleanly:', error);
+      }
+    }
   }
 
   // What the agents do
@@ -378,6 +383,15 @@ export class PetTalk {
     this.#finish();
   }
 
+  /** The question on screen needs no answer. Closed, it would come up again. */
+  ignore() {
+    if (this.#speaking?.answer !== 'closed' || !canIgnore(this.#speaking.speech)) return;
+    const { session } = this.#speaking.speech;
+    this.#questions.ignore(session);
+    this.#queue.dropNotices(session);
+    this.#finish();
+  }
+
   /** @param {string} draft */
   async send(draft) {
     const speaking = this.#speaking;
@@ -391,16 +405,17 @@ export class PetTalk {
 
     // Closed while it was on its way: a failure still has to be told.
     const isOpen = this.#speaking === speaking;
-    const { cwd } = speaking.speech;
+    // For the owner to see which chat it was. The line itself comes from no agent, so it has no folder.
+    const { project } = speaking.speech;
     const at = this.#parts.clock.now();
     if (outcome.kind === 'sent') {
-      if (isOpen) this.#say(createSpeech({ text: this.#persona.lines.sent, mood: 'happy', cwd, source: 'agent', at }), null, 2_500);
+      if (isOpen) this.#say({ ...createSpeech({ text: this.#persona.lines.sent, mood: 'happy', cwd: '', source: 'agent', at }), project }, null, 2_500);
       return;
     }
     const why = this.#reason(outcome);
     if (isOpen) return this.#setAnswer(speaking, 'failed', why);
     const text = `${why} “${tidy(answer, 100)}”`;
-    this.#queue.add({ ...createSpeech({ text, mood: 'worried', cwd, source: 'agent', at }), stays: true });
+    this.#queue.add({ ...createSpeech({ text, mood: 'worried', cwd: '', source: 'agent', at }), project, stays: true });
   }
 
   /** @param {Exclude<Outcome, { kind: 'sent' }>} outcome */
@@ -737,6 +752,11 @@ export class PetTalk {
   }
 
   // The menu
+
+  /** The owner started the app again. It is running, so what they want can only be this. */
+  openMenu() {
+    if (!this.#isOver) this.#parts?.tray.open();
+  }
 
   /** @returns {MenuEntry[]} */
   menu() {

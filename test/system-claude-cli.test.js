@@ -19,14 +19,15 @@ process.stdin.setEncoding('utf8').on('data', (part) => (input += part)).on('end'
   ANSWER
 });`;
 
-/** @param {import('node:test').TestContext} t @param {string} answer what Claude does, in JavaScript @param {number} [patienceMs] */
-function computer(t, answer, patienceMs) {
+/** @param {import('node:test').TestContext} t @param {string} answer what Claude does, in JavaScript @param {number} [patienceMs]
+ * @param {boolean} [isWrapped] the command is a script that starts Claude and waits for it, as a version manager's is */
+function computer(t, answer, patienceMs, isWrapped = false) {
   t.mock.method(console, 'error', () => {});
   const { at } = newHome(t, 'bin dir');
   const script = at('bin dir', 'claude.cjs');
   fs.writeFileSync(script, PRETENDED.replace('ANSWER', answer));
   // On Windows as npm installs it.
-  installed(at('bin dir'), isWindows ? `"${process.execPath}" "${script}" %*` : `exec "${process.execPath}" "${script}" "$@"`);
+  installed(at('bin dir'), isWindows ? `"${process.execPath}" "${script}" %*` : `${isWrapped ? '' : 'exec '}"${process.execPath}" "${script}" "$@"\nexit $?`);
   const cli = new ClaudeCli({ folder: at('app data', 'mind'), system: 'You are โมจิ.', findPath: async () => ['relative', at('gone'), at('bin dir')].join(path.delimiter), patienceMs });
   const call = () => JSON.parse(fs.readFileSync(`${script}.call`, 'utf8'));
   return { at, cli, call };
@@ -125,9 +126,11 @@ function isRunning(pid) {
 }
 
 // On Windows npm's `claude` is a .cmd file, so the program that asks Claude is a child of cmd.exe and does not end with it.
-for (const [how, why, patienceMs] of /** @type {const} */ ([['called off', 'called off', undefined], ['out of time', 'no answer in 2 s', 2000]])) {
+for (const [how, why, patienceMs, isWrapped] of /** @type {const} */ ([
+  ['called off', 'called off', undefined, false], ['out of time', 'no answer in 2 s', 2000, false], ['called off behind a script', 'called off', undefined, true],
+])) {
   test(`${how}, the program behind the command is really gone`, async (t) => {
-    const { cli, call } = computer(t, 'setTimeout(() => {}, 20_000);', patienceMs);
+    const { cli, call } = computer(t, 'setTimeout(() => {}, 20_000);', patienceMs, isWrapped);
     const consent = new AbortController();
     const asked = cli.ask('x', consent.signal);
     const { pid } = await started(call, asked);

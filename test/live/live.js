@@ -136,7 +136,10 @@ function bubble(name, paper = SHOCKED, now = pet.onScreen()) {
   const spot = layout(now.window, now.pet, { width: 200, height: 70 });
   const shot = picture(screenshot(path.join(pictures, name)));
   const area = { x: spot.x + 20, y: spot.y, width: 160, height: 60 };
-  return { share: shot.share(area, paper), shot, middle: { x: area.x + 80, y: area.y + 35 } };
+  // The empty row under the last line of text: where the paper begins and ends.
+  const row = Array.from({ length: Math.floor(shot.width / 2) }, (_, index) => index * 2)
+    .filter((x) => shot.share({ x, y: spot.y + 54, width: 2, height: 2 }, paper) === 1);
+  return { share: shot.share(area, paper), shot, middle: { x: area.x + 80, y: area.y + 35 }, ends: [row[0], row.at(-1) ?? NaN] };
 }
 
 console.log('4. The owner clicks the pet and drags it');
@@ -194,7 +197,9 @@ if (process.platform === 'darwin') console.log('    skipped: macOS lets no scrip
 else {
   click(shown.middle);
   await sleep(1500);
-  bubble('5-writing');
+  const writing = bubble('5-writing');
+  console.log('    paper from and to, before and while writing:', shown.ends.join(' '), writing.ends.join(' '));
+  assert.ok(writing.ends.every((end, index) => Math.abs(end - shown.ends[index]) <= 4), 'the bubble is not whole, or not in its place');
   type('ok');
   await sleep(500);
   type('\n');

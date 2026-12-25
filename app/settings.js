@@ -12,17 +12,23 @@ import { MOST_CHATS } from '../core/chat-times.js';
 /** Which version of Orca the owner was told about, and what no longer works with it.
  * @typedef {{ version: string, lost: string[] }} Told */
 
+/** A virus scanner or a backup holds a file on Windows for a moment. The app stands still for as long, so not for a lasting trouble. */
+const HELD = ['EPERM', 'EACCES', 'EBUSY'];
+const PAUSES_MS = [20, 40, 80, 160];
+
 /** Ends with the four letters that `null` takes the place of. */
 const YES = /"mayAskClaude"\s*:\s*true/g;
 
 export class Settings {
   #file;
+  #platform;
   /** @type {ReturnType<typeof read>} */
   #values;
 
-  /** @param {string} file */
-  constructor(file) {
+  /** @param {string} file @param {NodeJS.Platform} [platform] */
+  constructor(file, platform = process.platform) {
     this.#file = file;
+    this.#platform = platform;
     this.#values = read(file);
     // A yes counts only where a no could be saved as well. Otherwise the owner is asked again.
     if (this.#values.mayAskClaude && !this.#save()) this.#values = { ...this.#values, mayAskClaude: null };
@@ -128,11 +134,24 @@ export class Settings {
       // Renamed into place, so a crash never leaves half a file.
       const draft = `${this.#file}.new`;
       writeFileSync(draft, `${JSON.stringify(this.#values, null, 2)}\n`);
-      renameSync(draft, this.#file);
+      this.#putInPlace(draft);
       return true;
     } catch (error) {
       console.error('settings are not saved:', error);
       return false;
+    }
+  }
+
+  /** @param {string} draft */
+  #putInPlace(draft) {
+    for (const pause of [...PAUSES_MS, 0]) {
+      try {
+        return renameSync(draft, this.#file);
+      } catch (error) {
+        const { code = '' } = /** @type {NodeJS.ErrnoException} */ (error);
+        if (!pause || this.#platform !== 'win32' || !HELD.includes(code)) throw error;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, pause);
+      }
     }
   }
 

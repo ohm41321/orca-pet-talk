@@ -115,6 +115,7 @@ they see the bubble**: only they can.
 | `command not found` | `~/.local/bin` is not on `PATH`. The installer printed the full path; the agents were told that one |
 | Agents say nothing | It has to be a new chat. In Codex's read-only mode the pet stays silent, because the command may not write |
 | No message and no bubble | The Orca window must be open and not covered, with its pet switched on. In the pet's menu "Take a break" must be off |
+| No gear and no cat on Linux | GNOME shows no tray without its AppIndicator extension. Start the app again from the list of apps: its menu opens |
 | The bubble is in a corner on Linux | Wayland hides where windows are. It works; for the exact place start Orca with `--ozone-platform=x11` |
 
 ## 6. One more question

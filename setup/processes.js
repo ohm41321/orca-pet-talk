@@ -40,7 +40,7 @@ function environment() {
 export async function start(app) {
   const program = programOf(app);
   if (process.platform === 'darwin') {
-    execFileSync('/usr/bin/open', ['-g', app]); // -g leaves the focus where it is
+    execFileSync('/usr/bin/open', ['-g', app], { env: environment() }); // -g leaves the focus where it is
   } else {
     const child = spawn(program, startArguments(app), { detached: true, stdio: 'ignore', cwd: os.homedir(), env: environment() });
     await once(child, 'spawn');

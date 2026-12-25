@@ -88,8 +88,8 @@ async function removeApp(app) {
   fs.mkdirSync(workshop(), { recursive: true });
   const place = path.join(workshop(), `gone-${process.pid}-${path.basename(app)}`);
   await rename(app, place);
-  remove(place);
-  if (!namesIn(workshop()).length) remove(workshop());
+  await remove(place);
+  if (!namesIn(workshop()).length) await remove(workshop());
 }
 
 /** Electron makes these in the settings folder of every app. @param {string} folder */

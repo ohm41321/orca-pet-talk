@@ -9,6 +9,7 @@ import { Settings } from '../app/settings.js';
 import { ChatTimes } from '../core/chat-times.js';
 import { LABELS } from '../core/labels.js';
 import { readPersona } from '../core/persona.js';
+import { projectOf } from '../core/project.js';
 import { createSpeech } from '../core/speech.js';
 import { codexNews, codexSession } from '../core/transcript.js';
 
@@ -158,7 +159,7 @@ async function desk({ hasVoice = true, chatsPerDay = 0, ofCharacter = 0, mayAskC
       hide: () => (gear.isVisible = false),
       destroy: () => world.log.push('gear gone'),
     },
-    tray: { refresh: () => world.log.push('tray'), tell: (text) => world.notices.push(text), destroy: () => world.log.push('tray gone') },
+    tray: { refresh: () => world.log.push('tray'), open: () => world.log.push('menu'), tell: (text) => world.notices.push(text), destroy: () => world.log.push('tray gone') },
     voice: {
       hasLines: hasVoice,
       isFree: async () => (world.microphoneLooks++, world.isMicrophoneFree),
@@ -492,9 +493,9 @@ test('sent to rest while it looks at the microphone, the pet does not remind', a
 // Answers
 
 /** A line on screen with the field open. */
-async function writing({ stays = false } = {}) {
+async function writing({ stays = false, cwd = '/a' } = {}) {
   const d = await desk();
-  d.agentSays('Shall I go on?', { chat: CHAT, stays });
+  d.agentSays('Shall I go on?', { chat: CHAT, stays, project: projectOf(cwd), cwd });
   await d.wait(1);
   d.pet.click();
   d.world.isBusy = true;
@@ -615,6 +616,22 @@ test('closing while an answer is on its way keeps the text when it fails', async
   assert.equal(world.shown, told, 'until it is closed');
   pet.click();
   assert.equal(world.shown, null);
+});
+
+test('that an answer failed keeps no agent in the same folder from being heard', async () => {
+  const { pet, world, stops, wait } = await writing({ cwd: '/Code/Shop' });
+  const sending = pet.send('Yes');
+  pet.close();
+  world.arrive({ kind: 'blocked' });
+  await sending;
+  world.isBusy = false;
+  assert.equal(world.shown, null);
+  await wait(1);
+  assert.equal(world.project, 'Shop');
+  pet.close();
+  stops({ session: 'other' });
+  await wait(1);
+  assert.equal(world.shown, lines.finished.replace('{project}', 'Shop'));
 });
 
 test('closing while an answer is on its way says nothing when it arrives', async () => {
@@ -1442,6 +1459,59 @@ test('a click on the pet brings back a question that was closed, to be answered'
   assert.equal(world.shown, lines.poked[0], 'answered, so there is time for a joke');
 });
 
+test('a question the owner ignores is gone for good, the next one of that chat is not', async () => {
+  const { pet, world, asks, stops, wait, click } = await desk();
+  asks();
+  await wait(1);
+  pet.ignore();
+  assert.equal(world.shown, null);
+  world.aloud.length = 0;
+  await wait(3 * 60 * MINUTE);
+  assert.deepEqual([world.shown, world.aloud], [null, []], 'no reminder');
+  await click();
+  assert.equal(world.shown, lines.poked[0], 'and a click on the pet finds nothing open');
+  await wait(10);
+  stops({});
+  await wait(1);
+  assert.equal(world.shown, lines.finished.replace('{project}', 'Shop'), 'what else happens in that chat is still told');
+  asks('And now?');
+  await wait(1);
+  assert.equal(world.shown, question.replace('Blue or red?', 'And now?'));
+});
+
+test('a reminder can be ignored too, and the other questions stay open', async () => {
+  const { pet, world, asks, wait } = await desk();
+  asks('Old?', { session: 'old' });
+  await wait(5 * MINUTE);
+  asks('Older than the reminder?', { session: 'new' });
+  await wait(5 * MINUTE + 1);
+  assert.equal(world.shown, `${lines.reminders[0]} “Old?”`);
+  pet.ignore();
+  await wait(1);
+  assert.equal(world.shown, question.replace('Blue or red?', 'Older than the reminder?'));
+  pet.close();
+  await wait(5 * MINUTE);
+  assert.equal(world.shown, `${lines.reminders[0]} “Older than the reminder?”`);
+  pet.ignore();
+  await wait(3 * 60 * MINUTE);
+  assert.equal(world.shown, null);
+});
+
+test('only a question can be ignored, and not while it is being answered', async () => {
+  const { pet, world, asks, agentSays, wait } = await desk();
+  pet.ignore();
+  agentSays('Stays.', { stays: true });
+  await wait(1);
+  pet.ignore();
+  assert.equal(world.shown, 'Stays.');
+  pet.close();
+  asks();
+  await wait(1);
+  pet.click();
+  pet.ignore();
+  assert.deepEqual([world.shown, world.answer.answer], [question, 'writing']);
+});
+
 test('every further click brings the question before that one, and none gets lost', async () => {
   const { pet, world, asks, wait, click } = await desk();
   for (const session of ['a', 'b', 'c']) {
@@ -1708,6 +1778,28 @@ test('the end', async () => {
   assert.deepEqual(world.log, ['clock off', 'listener off', 'voice off', 'bubble gone', 'gear gone', 'tray gone']);
 });
 
+test('a part that cannot end does not keep the others open', async (t) => {
+  const complaint = t.mock.method(console, 'error', () => {});
+  const { pet, parts, world } = await desk();
+  world.log.length = 0;
+  for (const part of [parts.listener, parts.voice]) part.stop = () => { throw new Error('stuck'); };
+  pet.stop();
+  assert.deepEqual(world.log, ['clock off', 'bubble gone', 'gear gone', 'tray gone']);
+  assert.equal(complaint.mock.callCount(), 2);
+});
+
 test('closing before the start does no harm', () => {
   new PetTalk({ persona }).stop();
+});
+
+test('starting the app again opens the menu', async () => {
+  new PetTalk({ persona }).openMenu(); // too early
+  const { pet, world } = await desk();
+  world.log.length = 0;
+  pet.openMenu();
+  assert.deepEqual(world.log, ['menu']);
+  pet.stop();
+  world.log.length = 0;
+  pet.openMenu();
+  assert.deepEqual(world.log, []);
 });

@@ -38,7 +38,7 @@ export async function installPet({ character, starts, replaces = false, build })
 
   console.log(`Building ${name} Pet Talk …`);
   const work = workshop();
-  remove(work); // an interrupted run may have left it
+  await remove(work); // an interrupted run may have left it
   fs.mkdirSync(work);
   try {
     const built = await build({ persona, character: folder, work });

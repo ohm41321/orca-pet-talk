@@ -1,6 +1,6 @@
 // Whether the pet opens when the owner logs in.
 
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -28,7 +28,7 @@ export class LoginItem {
   }
 
   get isOn() {
-    if (this.#platform === 'linux') return existsSync(this.#file);
+    if (this.#platform === 'linux') return this.#isInAutostart();
     const { openAtLogin, executableWillLaunchAtLogin } = this.#app.getLoginItemSettings();
     // Windows keeps an entry that was switched off in the Task Manager.
     return this.#platform === 'win32' ? executableWillLaunchAtLogin : openAtLogin;
@@ -47,6 +47,16 @@ export class LoginItem {
   get #file() {
     const config = process.env.XDG_CONFIG_HOME || join(homedir(), '.config');
     return join(config, 'autostart', `${this.#persona.id}-pet-talk.desktop`);
+  }
+
+  /** A desktop's own list of login programs switches one off with a line in its file. */
+  #isInAutostart() {
+    try {
+      const [entry] = readFileSync(this.#file, 'utf8').split(/^\[(?!Desktop Entry\])/m);
+      return !/^(Hidden[ \t]*=[ \t]*true|X-GNOME-Autostart-enabled[ \t]*=[ \t]*false)\s*$/m.test(entry);
+    } catch {
+      return false;
+    }
   }
 
   #writeFile() {
