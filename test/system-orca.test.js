@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { after, beforeEach, test } from 'node:test';
 import { LABELS } from '../core/labels.js';
 import { OrcaChat, commandOf } from '../system/orca-chat.js';
+import { OrcaWatch } from '../system/orca-changes.js';
 import { OrcaPet } from '../system/orca-pet.js';
 import { orcaData } from '../system/paths.js';
 import { logOf, tableOf } from './leveldb-files.js';
@@ -31,23 +32,25 @@ after(() => fs.rmSync(home, { recursive: true, force: true, maxRetries: 10 }));
 const window = { x: 100, y: 50, width: 1000, height: 800 };
 const workArea = { x: 0, y: 25, width: 1400, height: 900 };
 
-/** @param {Partial<{ above: Rect[], canSee: boolean, isShown: boolean, isRunning: boolean, last: { x: number, y: number } }>} [state] */
-function petIn(state = {}) {
-  const orca = { pid: 1, exe: '/Orca' };
+/** @param {Partial<{ above: Rect[], canSee: boolean, isShown: boolean, isRunning: boolean, last: { x: number, y: number }, pid: number, stranger: string }>} [state]
+ * @param {ConstructorParameters<typeof OrcaPet>[0]['known']} [known] */
+function petIn(state = {}, known) {
+  const orca = () => ({ pid: state.pid ?? 1, exe: '/Orca' });
   /** @type {OrcaWindows} */
   const windows = {
-    find: () => (state.canSee !== false && state.isShown !== false ? { window, above: state.above ?? [], ...orca } : null),
+    find: () => (state.canSee !== false && state.isShown !== false ? { window, above: state.above ?? [], ...orca() } : null),
     get canSee() {
       return state.canSee !== false;
     },
-    running: () => (state.isRunning !== false ? orca : null),
+    running: () => (state.isRunning !== false ? orca() : null),
+    strangerAt: () => state.stranger ?? '',
     isDisplayAsleep: () => false,
     focus() {},
   };
   /** @type {{ x: number, y: number }[]} */
   const saved = [];
   const remembered = { get: () => state.last ?? null, set: (/** @type {{ x: number, y: number }} */ position) => saved.push(position) };
-  return { pet: new OrcaPet({ windows, workArea: () => workArea, remembered }), saved, state };
+  return { pet: new OrcaPet({ windows, workArea: () => workArea, remembered, known }), saved, state, windows };
 }
 
 /** Orca's settings. The database stays open as in a running Orca, so changes wait in the -wal file. @param {TestContext} t */
@@ -101,8 +104,10 @@ test('there is no pet when it is hidden or switched off', (t) => {
   assert.equal(pet.onScreen(), null);
   save('ui', { petVisible: true });
   assert.ok(pet.onScreen());
+  save('settings', { experimentalPet: false });
+  assert.equal(pet.onScreen(), null);
   save('settings', {});
-  assert.equal(pet.onScreen(), null, 'the pet is an experiment that is off by default');
+  assert.equal(petIn().pet.onScreen(), null, 'the pet is an experiment that is off by default');
 });
 
 test('the profile in use counts', (t) => {
@@ -251,6 +256,187 @@ test('where windows cannot be seen a running Orca is taken to fill the screen', 
   assert.equal(petIn({ isShown: false }).pet.onScreen(), null, 'a window that could be seen and is not there is minimised');
 });
 
+// What an update of Orca changes
+
+/** What does not work, as `busy` or `changed`. @param {{ check(): import('../system/orca-changes.js').Finding[] }} part */
+const troubles = (part) => part.check().filter(({ state }) => state !== 'ok').map(({ need, state }) => `${need} ${state}`);
+
+/** As the real Orca writes them: `petSize` and `petVisible` are there only once the owner has changed them. */
+const PLAIN = { uiZoomLevel: 0 };
+const ON = { experimentalPet: true };
+
+test('a file that Windows does not let anybody look at throws nothing', (t) => {
+  const { save } = settingsOf(t);
+  save('ui', { ...PLAIN, petSize: 300 });
+  save('settings', ON);
+  savePosition('000003.log', 10, 40);
+  const { pet } = petIn();
+  const before = pet.onScreen();
+  assert.equal(before?.pet.width, 300);
+  const stat = t.mock.method(fs, 'statSync', () => {
+    throw Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' });
+  });
+  assert.deepEqual(pet.onScreen(), before);
+  pet.check();
+  stat.mock.restore();
+  assert.deepEqual(pet.onScreen(), before);
+  assert.deepEqual(troubles(pet), []);
+});
+
+test('a key that was never there is not missed, and neither is the place of a pet that was never moved', (t) => {
+  const { save } = settingsOf(t);
+  save('ui', {});
+  save('settings', ON);
+  const { pet } = petIn();
+  assert.equal(pet.onScreen()?.pet.width, 180);
+  assert.deepEqual(troubles(pet), []);
+});
+
+test('a renamed key is missed, keeps its last value, and is still missed after a restart of this app', (t) => {
+  /** @type {any} */
+  let kept = null;
+  const known = { get: () => kept, set: (/** @type {any} */ now) => (kept = now) };
+  const { save } = settingsOf(t);
+  save('ui', { ...PLAIN, petSize: 300 });
+  save('settings', ON);
+  const { pet } = petIn({}, known);
+  assert.equal(pet.onScreen()?.pet.width, 300);
+  assert.deepEqual(troubles(pet), []);
+  save('ui', { ...PLAIN, petWidth: 300 });
+  for (const each of [pet, petIn({}, known).pet]) {
+    assert.deepEqual(troubles(each), ['settings changed']);
+    assert.equal(each.onScreen()?.pet.width, 300);
+  }
+  save('ui', { ...PLAIN, petSize: 200 });
+  assert.deepEqual(troubles(pet), []);
+  save('settings', { pet: true });
+  assert.deepEqual(troubles(pet), ['settings changed']);
+  assert.ok(pet.onScreen(), 'it was on, and nothing says that it is off');
+  save('settings', ON);
+  save('ui', { petSize: 200, uiZoomLevel: '0' });
+  assert.deepEqual(troubles(pet), ['settings changed'], 'another type is another key');
+});
+
+test('another profile where the pet was never made larger is no change', (t) => {
+  const [first, second] = [settingsOf(t), settingsOf(t, 'work')];
+  for (const { save } of [first, second]) save('settings', ON);
+  first.save('ui', { ...PLAIN, petSize: 300 });
+  second.save('ui', PLAIN);
+  const { pet } = petIn();
+  assert.equal(pet.onScreen()?.pet.width, 300);
+  const index = path.join(orcaData(), 'orca-profile-index.json');
+  fs.writeFileSync(index, JSON.stringify({ activeProfileId: 'work' }));
+  assert.equal(pet.onScreen()?.pet.width, 180);
+  assert.deepEqual(troubles(pet), []);
+  fs.writeFileSync(index, JSON.stringify({ active: 'local-default' }));
+  assert.deepEqual(troubles(pet), ['settings changed']);
+});
+
+test('a missing table, a missing file and a document that moved are changes', (t) => {
+  /** @type {any} */
+  let kept = null;
+  const known = { get: () => kept, set: (/** @type {any} */ now) => (kept = now) };
+  const { db, save } = settingsOf(t);
+  save('ui', { ...PLAIN, petSize: 300 });
+  save('settings', ON);
+  const { pet } = petIn({}, known);
+  pet.onScreen();
+  db.exec('CREATE TABLE profile_state_document_parts_meta (domain TEXT)');
+  assert.deepEqual(troubles(pet), []);
+  db.exec(`INSERT INTO profile_state_document_parts_meta VALUES ('ui')`);
+  assert.deepEqual(troubles(pet), ['settings changed'], 'what is left here is out of date');
+  db.exec('DELETE FROM profile_state_document_parts_meta; DROP TABLE profile_state_documents');
+  assert.deepEqual(troubles(pet), ['settings changed']);
+  assert.equal(pet.onScreen()?.pet.width, 300);
+  assert.equal(petIn({}, known).pet.onScreen()?.pet.width, 300, 'after a restart of this app too');
+  assert.deepEqual(troubles(new OrcaChat({ running: () => null })), ['chats changed']);
+  fs.rmSync(levels, { recursive: true });
+  assert.deepEqual(troubles(pet), ['settings changed', 'position changed']);
+});
+
+test('the pet\'s place under another name is missed once it was known', () => {
+  savePosition('000003.log', 10, 40);
+  const { pet, state } = petIn({ last: { x: 10, y: 40 } });
+  assert.deepEqual(troubles(pet), ['settings changed'], 'there is no profile at all');
+  fs.writeFileSync(path.join(levels, '000003.log'), '');
+  assert.deepEqual(troubles(pet), ['settings changed', 'position changed']);
+  assert.deepEqual(troubles(petIn(state).pet), ['settings changed', 'position changed'], 'after a restart of this app too');
+  fs.writeFileSync(path.join(levels, '000003.log'), logOf([{ sequence: 900, key: Buffer.from('\0\u0001pet-overlay-position'), value: Buffer.from('\u0001{"left":1}') }]));
+  assert.deepEqual(troubles(pet), ['settings changed', 'position changed']);
+});
+
+/** @param {TestContext} t @param {Parameters<typeof petIn>[0]} [state] */
+function watched(t, state) {
+  const { save, db } = settingsOf(t);
+  db.exec('PRAGMA journal_mode = DELETE'); // in the other mode a reader never waits
+  save('ui', { ...PLAIN, petSize: 300 });
+  save('settings', ON);
+  const it = petIn(state);
+  const watch = new OrcaWatch({ windows: it.windows, parts: [it.pet] });
+  const look = (times = 1) => {
+    let seen;
+    for (let count = 0; count < times; count += 1) seen = watch.look();
+    return seen?.lost ?? null;
+  };
+  return { ...it, db, save, look };
+}
+
+test('a short lock is not a change, only one that never ends', (t) => {
+  const { db, pet, look } = watched(t);
+  assert.deepEqual(look(), []);
+  db.exec('BEGIN EXCLUSIVE');
+  assert.deepEqual(troubles(pet), ['settings busy']);
+  assert.deepEqual(look(10), []);
+  assert.equal(pet.onScreen()?.pet.width, 300);
+  db.exec('COMMIT');
+  assert.deepEqual(look(), []);
+  db.exec('BEGIN EXCLUSIVE');
+  assert.deepEqual(look(19), [], 'it is counted from the start');
+  assert.deepEqual(look(), ['settings']);
+  db.exec('COMMIT');
+  assert.deepEqual(look(), []);
+});
+
+test('a change counts after some looks in a row, not while Orca is closed, and anew for each start of Orca', (t) => {
+  const { save, state, look } = watched(t, { pid: 1 });
+  assert.deepEqual(look(), []);
+  save('ui', {});
+  assert.deepEqual(look(3), []);
+  state.isRunning = false;
+  assert.equal(look(50), null);
+  Object.assign(state, { isRunning: true, pid: 2 });
+  assert.deepEqual(look(3), []);
+  state.pid = 3;
+  assert.deepEqual(look(3), []);
+  assert.deepEqual(look(), ['settings']);
+  save('ui', { ...PLAIN, petSize: 300 });
+  assert.deepEqual(look(), []);
+});
+
+test('an Orca whose program has another name is found by the number it wrote down', (t) => {
+  const { state, look } = watched(t, { isRunning: false, stranger: '/Orca Next' });
+  assert.equal(look(9), null, 'it wrote none');
+  fs.writeFileSync(path.join(orcaData(), 'orca-runtime.json'), JSON.stringify({ pid: 5 }));
+  assert.deepEqual(look(3), []);
+  assert.deepEqual(look(), ['window']);
+  state.isRunning = true;
+  assert.deepEqual(look(), []);
+});
+
+test('Orca that was started again says where the pet is, whatever was dragged before', (t) => {
+  const { save } = settingsOf(t);
+  save('ui', PLAIN);
+  save('settings', ON);
+  savePosition('000001.log', 100, 100);
+  const { pet, state } = petIn({ pid: 1 });
+  const before = pet.onScreen();
+  assert.ok(before);
+  pet.moved(before, { x: 60, y: 0 });
+  assert.equal(pet.onScreen()?.pet.x, before.pet.x + 60);
+  state.pid = 2;
+  assert.deepEqual(pet.onScreen()?.pet, before.pet);
+});
+
 // The chat
 
 const labels = LABELS.en;
@@ -280,6 +466,70 @@ test('Orca\'s command lies next to the program', () => {
   assert.equal(commandOf('/a/Orca.app/Contents/MacOS/Orca', 'darwin'), '/a/Orca.app/Contents/Resources/bin/orca');
   assert.equal(commandOf('C:\\a b\\Orca\\Orca.exe', 'win32'), 'C:\\a b\\Orca\\resources\\bin\\orca.exe');
   assert.equal(commandOf('/opt/Orca/orca-ide', 'linux'), '/opt/Orca/resources/bin/orca-ide');
+});
+
+test('chats that are kept in another way are missed', () => {
+  const chats = new OrcaChat({ running: () => null });
+  const db = new DatabaseSync(path.join(orcaData(), 'agent-session-domain.db'));
+  try {
+    db.exec('CREATE TABLE agent_session_records (session_id TEXT, record_json TEXT)');
+    assert.deepEqual(troubles(chats), [], 'there is no chat yet');
+    const add = (/** @type {object} */ record) => db.prepare('INSERT INTO agent_session_records VALUES (?, ?)').run('chat', JSON.stringify(record));
+    add({ updatedAt: 1, providerHandleChain: [] });
+    add({ updatedAt: 1, providerHandleChain: [{ handle: { provider: 'claude', sessionId: 'a' } }, { handle: { provider: 'codex', threadId: 'b' } }] });
+    add({ updatedAt: 1, providerHandleChain: [{ handle: { agent: 'other', nativeId: 'c' } }] });
+    add({ updatedAt: 1, provider: 'newcomer', providerHandleChain: [{ handle: { key: 'd' } }] });
+    assert.deepEqual(troubles(chats), []);
+    for (const record of [
+      { updatedAt: 1, handles: [] },
+      { changedAt: 1, providerHandleChain: [] },
+      { updatedAt: 1, providerHandleChain: [{ handle: { provider: 'claude', nativeId: 'a' } }] },
+      { updatedAt: 1, provider: 'codex', providerHandleChain: [{ handle: { thread: 'a' } }] },
+      { updatedAt: 1, providerHandleChain: [{ sessionId: 'a' }] },
+    ]) {
+      add(record);
+      assert.deepEqual(troubles(chats), ['chats changed'], JSON.stringify(record));
+      db.exec('DELETE FROM agent_session_records WHERE rowid = (SELECT max(rowid) FROM agent_session_records)');
+    }
+  } finally {
+    db.close();
+  }
+});
+
+test('without the state of a chat nothing is sent to it, and that is missed until another Orca runs', async () => {
+  const exe = path.join(home, 'answers', 'Orca');
+  const command = commandOf(exe);
+  fs.mkdirSync(path.dirname(command), { recursive: true });
+  const orca = { pid: 1, exe };
+  /** @type {any} */
+  let result = {};
+  /** @type {object} */
+  let head = { ok: true };
+  /** @type {string[]} */
+  const asked = [];
+  const chats = new OrcaChat({ running: () => orca, run: async (_command, args) => (asked.push(args[1]), JSON.stringify({ ...head, result })) });
+  const answers = () => troubles(chats).filter((each) => each.startsWith('answers'));
+  assert.deepEqual(answers(), ['answers changed'], 'the command is not there');
+  fs.writeFileSync(command, '');
+  assert.deepEqual(answers(), []);
+  for (result of [{}, { places: [{ status: 'idle' }] }]) {
+    assert.deepEqual(await chats.send('yes', chat, labels), { kind: 'refused', why: labels.orcaChanged });
+    assert.deepEqual(answers(), ['answers changed']);
+  }
+  result = { places: [{ state: 'idle' }] };
+  head = { success: true };
+  assert.deepEqual(await chats.send('yes', chat, labels), { kind: 'refused', why: labels.orcaChanged });
+  assert.deepEqual(answers(), ['answers changed']);
+  assert.deepEqual(asked, ['show', 'show', 'show']);
+  head = { ok: true };
+  orca.pid = 2;
+  assert.deepEqual(answers(), []);
+  result = { places: [] };
+  assert.deepEqual(await chats.send('yes', chat, labels), { kind: 'unsure' });
+  assert.deepEqual(answers(), ['answers changed'], 'nothing says whether it was accepted');
+  result = { places: [{ state: 'idle' }, {}], status: 'accepted' };
+  assert.deepEqual(await chats.send('yes', chat, labels), { kind: 'sent' });
+  assert.deepEqual(answers(), []);
 });
 
 /** A command that writes down what it was called with and gives a prepared answer. An error ends with 1, as in Orca. */

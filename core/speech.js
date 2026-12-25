@@ -173,6 +173,11 @@ export class SpeechQueue {
     this.#waiting = this.#waiting.filter((other) => other.source === 'agent' || other.session !== session);
   }
 
+  /** @param {Speech} speech one that was added, and is not to be shown any more */
+  drop(speech) {
+    this.#waiting = this.#waiting.filter((other) => other !== speech);
+  }
+
   /** @param {Speech} shown */
   putBack(shown) {
     this.#waiting.push({ ...shown, isBack: true });

@@ -9,7 +9,7 @@ import { Touches } from '../core/touch.js';
 import { Workday } from '../core/workday.js';
 
 /** @import { ChatTimes } from '../core/chat-times.js' */
-/** @import { Labels } from '../core/labels.js' */
+/** @import { Labels, Need } from '../core/labels.js' */
 /** @import { Said } from '../core/mind.js' */
 /** @import { Persona } from '../core/persona.js' */
 /** @import { Rect } from '../core/placement.js' */
@@ -32,6 +32,8 @@ import { Workday } from '../core/workday.js';
 /**
  * What the pet works with. `parts.js` makes the real ones, tests bring their own.
  * - `pet.moved`: the owner drags it or has put it down. Orca's files say so only later. Answers where it is now.
+ * - `orca.look`: what of Orca the pet can no longer use for good. Null while Orca is closed. `version` changes with its updates.
+ * - `tray.tell`: a message of the system, where the pet itself cannot be seen.
  * - `bubble.bounds`: null until it is drawn and on the screen.
  * - `bubble.isBusy`: the keyboard is in the field, or there is something written in it.
  * - `gear.takes`: a click there is not for the pet.
@@ -44,16 +46,18 @@ import { Workday } from '../core/workday.js';
  * @typedef {{
  *   pet: { onScreen(): Place|null, moved(place: Place, by: { x: number, y: number }): Place },
  *   chat: { idOfSession(session: string): string|null, send(text: string, chat: string, labels: Labels): Promise<Outcome> },
+ *   orca: { look(): { version: string, lost: Need[] }|null },
  *   mind: { ask(prompt: string, signal: AbortSignal): Promise<{ kind: 'said', text: string } | { kind: 'failed', why: string } | null> },
  *   consent: { ask(times: number): Promise<boolean>, tellUnsaved(choice: 'off'|'chats'): Promise<void> },
  *   listener: { start(): void, stop(): void },
  *   bubble: { readonly bounds: Rect|null, readonly isBusy: boolean, say(speech: Speech, canAnswer: boolean, isTyped?: boolean): void,
  *     answer(answer: Answer, why?: string): void, place(place: Place): void, show(): void, hide(): void, destroy(): void },
  *   gear: { readonly isVisible: boolean, takes(point: { x: number, y: number }): boolean, show(pet: Rect): void, hide(): void, destroy(): void },
- *   tray: { refresh(): void, destroy(): void },
+ *   tray: { refresh(): void, tell(text: string): void, destroy(): void },
  *   voice: { readonly hasLines: boolean, isFree(): Promise<boolean>, say(line: VoiceLine, level?: number): void, stop(): void },
  *   chatTimes: ChatTimes,
  *   settings: { quiet: boolean, aloud: boolean, readonly chatsPerDay: number|null, readonly mayAskClaude: boolean|null,
+ *     orcaTold: { version: string, lost: string[] }|null,
  *     chooseChats(times: number): boolean, answerAboutClaude(may: boolean, chatsPerDay?: number): boolean },
  *   loginItem: { readonly isAvailable: boolean, isOn: boolean },
  *   owner: { isHere(): boolean, isActive(): boolean, isInCall(): Promise<boolean>, pointer(): { x: number, y: number },
@@ -86,6 +90,10 @@ const MICROPHONE_LOOK_MS = 5_000;
 const LONG_TURN_MS = 60_000;
 const CHAT_LOOK_MS = 10_000;
 const OPENS_FIELD_MS = 5_000;
+/** `OrcaWatch` counts these looks. */
+const ORCA_LOOK_MS = 30_000;
+/** A warning that nobody could see in the bubble for this long goes to the system. */
+const UNSEEN_MS = 5 * 60_000;
 const CHAT_CHOICES = [0, 1, 3, 5];
 /** What the pet says to a touch is over soon. */
 const TOUCH_LINE_MS = 5_000;
@@ -134,6 +142,12 @@ export class PetTalk {
   /** What it last said to a touch. @type {Speech|null} */
   #joke = null;
   #pokedAt = -Infinity;
+  #orcaLookedAt = -Infinity;
+  /** What no longer works with the Orca that runs. @type {Need[]} */
+  #lost = [];
+  /** What of it the owner was not told yet. `since` is when it began to wait for its turn in the bubble.
+   * @type {{ version: string, lost: Need[], speech: Speech, since: number|null }|null} */
+  #warning = null;
   /** @type {() => void} */
   #stopTicking = () => {};
 
@@ -233,6 +247,7 @@ export class PetTalk {
     const hasMoved = x !== this.#pointer.x || y !== this.#pointer.y;
     if (hasMoved) this.#pointer = { x, y, movedAt: clock.now() };
     this.#feel();
+    this.#watchOrca();
     this.#remind();
     this.#speak();
     this.#startChat();
@@ -277,6 +292,7 @@ export class PetTalk {
     if (!speaking) return null;
     this.#place(place);
     bubble.show();
+    if (speaking.speech === this.#warning?.speech) this.#warned();
     return speaking;
   }
 
@@ -655,6 +671,52 @@ export class PetTalk {
     return this.#ownLine({ text, mood: kind === 'poked' ? 'sulky' : 'shocked' }, 'agent');
   }
 
+  // Orca's updates
+
+  /** The owner hears once for each version of Orca what the pet can no longer do with it. */
+  #watchOrca() {
+    const { orca, settings, owner, tray, clock } = this.#parts;
+    const now = clock.now();
+    if (now - this.#orcaLookedAt < ORCA_LOOK_MS) return;
+    this.#orcaLookedAt = now;
+    const seen = orca.look();
+    if (!seen) return;
+    const hasChanged = seen.lost.join() !== this.#lost.join();
+    this.#lost = seen.lost;
+    if (hasChanged) tray.refresh();
+    const told = settings.orcaTold?.version === seen.version ? settings.orcaTold.lost : [];
+    const lost = seen.lost.filter((need) => !told.includes(need));
+    if (lost.join() !== (this.#warning?.lost.join() ?? '')) {
+      if (this.#warning) this.#queue.drop(this.#warning.speech);
+      this.#warning = lost.length ? { version: seen.version, lost, speech: this.#lineAbout(lost), since: null } : null;
+    }
+    // A pet that takes a break tells it afterwards.
+    if (!this.#warning || settings.quiet) return;
+    if (this.#warning.since === null) {
+      this.#warning.since = now;
+      this.#queue.add(this.#warning.speech);
+    } else if (now - this.#warning.since >= UNSEEN_MS && owner.isHere()) {
+      this.#queue.drop(this.#warning.speech);
+      tray.tell(this.#warning.speech.text);
+      this.#warned();
+    }
+  }
+
+  #warned() {
+    if (!this.#warning) return;
+    const { settings } = this.#parts;
+    const { version, lost } = this.#warning;
+    const before = settings.orcaTold?.version === version ? settings.orcaTold.lost : [];
+    settings.orcaTold = { version, lost: [...before, ...lost] };
+    this.#warning = null;
+  }
+
+  /** @param {Need[]} lost */
+  #lineAbout(lost) {
+    const what = lost.map((need) => this.#labels.lost[need]).join(' ');
+    return { ...this.#ownLine({ text: fill(this.#labels.orcaLost, { what }), mood: 'worried' }, 'agent'), stays: true };
+  }
+
   // The gear
 
   /** The gear shows while the pointer is on the pet. A resting pointer costs nothing, and one far away costs a look at
@@ -687,6 +749,7 @@ export class PetTalk {
       { type: 'checkbox', label: labels.claude, checked: settings.mayAskClaude === true, click: () => this.#toggleClaude() },
       { type: 'separator' },
     ];
+    if (this.#lost.length) entries.unshift({ label: labels.orcaChanged, click: () => this.#queue.add(this.#lineAbout(this.#lost)) }, { type: 'separator' });
     if (voice.hasLines) entries.push({ type: 'checkbox', label: labels.voice, checked: settings.aloud, click: () => this.#toggleAloud() });
     entries.push(
       { type: 'checkbox', label: labels.rest, checked: settings.quiet, click: () => this.#toggleQuiet() },
@@ -746,6 +809,7 @@ export class PetTalk {
     tray.refresh();
     if (!settings.quiet) return;
     this.#queue = new SpeechQueue();
+    if (this.#warning) this.#warning.since = null;
     voice.stop();
     this.#finish();
   }

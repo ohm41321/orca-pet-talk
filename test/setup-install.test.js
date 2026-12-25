@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import childProcess, { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import test from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -155,6 +156,31 @@ test('another pet and what was chosen in its menu are only taken out when asked 
   await replace(other);
   assert.deepEqual(findPets(), [second.id]);
   assert.ok(!fs.existsSync(choices));
+});
+
+test('an update leaves the pet open at login', async (t) => {
+  const { at } = homeWithAgents(t);
+  const pet = { id: newId(), name: 'Mochi' };
+  const folder = character(at('a'), pet);
+  await install(folder);
+  const program = programOf(appOf(pet));
+  // What app/login-item.js writes on Linux. Windows keeps it in the registry, under the path of the program.
+  const autostart = path.join(settings(), 'autostart', `${pet.id}-pet-talk.desktop`);
+  if (process.platform === 'linux') {
+    fs.mkdirSync(path.dirname(autostart), { recursive: true });
+    fs.writeFileSync(autostart, 'of an earlier version');
+  }
+  const calls = t.mock.method(childProcess, 'spawnSync');
+  syncBuiltinESMExports();
+  try {
+    await install(folder);
+  } finally {
+    calls.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.deepEqual(calls.mock.calls.map((call) => String(call.arguments[0])).filter((command) => /reg/i.test(path.basename(command))), []);
+  assert.ok(fs.existsSync(program));
+  if (process.platform === 'linux') assert.ok(fs.readFileSync(autostart, 'utf8').includes(program));
 });
 
 test('no block of commands in the guides puts one pet in the place of another', () => {

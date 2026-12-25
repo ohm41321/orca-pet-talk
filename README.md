@@ -177,8 +177,16 @@ the menu decides, also when the number in the file changes.
 | Linux, Wayland | in the corner | Wayland hides where other windows are, so the pet does not feel a click or a drag either. Start Orca with `--ozone-platform=x11` for both |
 
 Every change is tested on all three systems next to the newest real Orca, and again every week, because Orca has no interface for
-its pet: this app reads the pet's place and size from Orca's own files. **An Orca update can change them**; the bubble may then
-appear in the wrong place until this app is updated.
+its pet: this app reads the pet's place and size from Orca's own files. **An Orca update can change them.** The pet then
+goes by what it last knew, and tells you once what no longer works until this app is updated. To look for yourself, open Orca and run
+this in the folder of this project. It only reads, and sends nothing to your chats:
+
+```sh
+node check-orca.js
+```
+
+Each line says `OK`, `CHANGED` or `NOT CHECKED`. The exit code is 0 when all is well, 1 when something has changed, and 2 when not
+everything could be checked, for example because Orca is closed or minimised.
 
 One thing no test can see: the window that asks about Claude has been looked at by a person on macOS only. If you use Windows or
 Linux, [tell us how it looks](https://github.com/ohm41321/orca-pet-talk/issues).
@@ -195,7 +203,7 @@ npm install
 ```
 
 Then install the pet you have again: `node install.js mochi`, `node install.js khanom`, or the name of your own. Your choices in its
-menu stay as they are.
+menu stay as they are, and so does opening at login.
 
 ### Change to another pet
 

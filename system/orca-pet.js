@@ -6,13 +6,29 @@ import { DatabaseSync } from 'node:sqlite';
 import { latestInLog, latestInTable } from '../core/leveldb.js';
 import { POSITION_KEY, positionIn } from '../core/pet-position.js';
 import { petRect } from '../core/placement.js';
+import { Changed, findingOf, mustExist } from './orca-changes.js';
 import { orcaData } from './paths.js';
 
 /** @import { Change } from '../core/leveldb.js' */
 /** @import { PetState, Rect } from '../core/placement.js' */
+/** @import { Finding } from './orca-changes.js' */
 /** @import { OrcaWindows } from './orca-window.js' */
 
 /** @typedef {{ x: number, y: number }} Position */
+
+/** What Orca's settings last said, by key. Each profile has its own.
+ * @typedef {{ profile: string, values: Record<string, number|boolean> }} Known */
+
+/** The keys and what they hold. Orca writes some of them only once the owner has changed them, so a key is missed only after it was there. */
+const KEYS = {
+  petSize: { from: 'ui', type: 'number' },
+  petVisible: { from: 'ui', type: 'boolean' },
+  uiZoomLevel: { from: 'ui', type: 'number' },
+  experimentalPet: { from: 'settings', type: 'boolean' },
+};
+
+/** What failed is tried again this much later, also when the files look the same: it may have been a lock. */
+const RETRY_MS = 1_000;
 
 /** The sprite does not fill its box, so a window that only touches the edge covers nothing. */
 const INSET = 20;
@@ -24,12 +40,15 @@ export class OrcaPet {
   #windows;
   #workArea;
   #remembered;
+  #known;
   /** Orca's own defaults, until its settings have been read. */
   #settings = { size: 180, visible: true, zoom: 1 };
-  #settingsStamp = '';
   /** @type {Position|null} */
   #position = null;
-  #positionStamp = '';
+  /** How the last look at the files went. @type {Record<'settings'|'position', { stamp: string, problem: unknown, at: number }>} */
+  #looks = neverLooked();
+  /** Which Orca the files were read for. */
+  #pid = 0;
   /** Where the owner put the pet, until Orca's files say so. `from` is the place it was taken from, and `earlier` what the
    * files may still say: where it was before, and where it was put on the way.
    * @type {{ position: Position, from: object, earlier: Position[], until: number }|null} */
@@ -43,11 +62,15 @@ export class OrcaPet {
    * @param {() => Rect} options.workArea where Orca is taken to be when nobody may look at windows
    * @param {{ get(): Position|null, set(position: Position): void }} options.remembered the pet's last known position, for
    *    when Orca's files cannot be read
+   * @param {{ get(): Known|null, set(known: Known): void }} [options.known] the same for its settings
    */
-  constructor({ windows, workArea, remembered }) {
+  constructor({ windows, workArea, remembered, known = inMemory() }) {
     this.#windows = windows;
     this.#workArea = workArea;
     this.#remembered = remembered;
+    this.#known = known;
+    const last = known.get();
+    if (last) this.#settings = shownBy(last.values);
   }
 
   /**
@@ -57,7 +80,9 @@ export class OrcaPet {
   onScreen() {
     const seen = this.#windows.find();
     const exact = this.#windows.canSee;
-    if (exact ? !seen : !this.#windows.running()) return null;
+    const orca = exact ? seen : this.#windows.running();
+    if (!orca) return null;
+    this.#meet(orca.pid);
     const window = seen?.window ?? this.#workArea();
     const state = this.#state(window);
     if (!state.visible) return null;
@@ -83,6 +108,24 @@ export class OrcaPet {
     return { ...place, pet: kept };
   }
 
+  /** Whether Orca's files can still be read, looked at anew. @returns {Finding[]} */
+  check() {
+    this.#looks = neverLooked();
+    this.#readSettings();
+    this.#readPosition();
+    return [findingOf('settings', this.#looks.settings.problem), findingOf('position', this.#looks.position.problem)];
+  }
+
+  /** Orca was started again, perhaps after an update. What was read last holds until its files are read anew. @param {number} pid */
+  #meet(pid) {
+    if (pid === this.#pid) return;
+    this.#pid = pid;
+    this.#looks = neverLooked();
+    this.#tables.clear();
+    // Whatever the last Orca wrote down is where the new one draws the pet.
+    this.#putDown = null;
+  }
+
   /** @param {Rect} window @returns {PetState} */
   #state(window) {
     this.#readSettings();
@@ -106,19 +149,40 @@ export class OrcaPet {
 
   #readPosition() {
     const folder = path.join(orcaData(), 'Local Storage', 'leveldb');
-    try {
-      const files = fs.readdirSync(folder).filter((name) => /\.(log|ldb)$/.test(name));
-      const stamp = files.map((name) => stampOf(path.join(folder, name))).join();
-      if (stamp === this.#positionStamp) return;
+    const files = namesIn(folder).filter((name) => /\.(log|ldb)$/.test(name));
+    this.#look('position', () => files.map((name) => stampOf(path.join(folder, name))).join(), () => {
+      fs.readdirSync(folder); // says why there are no names
       const value = this.#latestPosition(folder, files)?.value;
-      const found = value ? positionIn(value) : null;
-      this.#positionStamp = stamp;
-      if (!found) return;
+      if (!value) {
+        // A pet that was never moved has none.
+        if (this.#position ?? this.#remembered.get()) throw new Changed('pet-overlay-position is gone');
+        return;
+      }
+      const found = positionIn(value);
+      if (!found) throw new Changed('pet-overlay-position is not { x, y }');
       this.#position = found;
       this.#remembered.set(found);
-    } catch {
-      // Orca is tidying up, or Windows keeps a file locked. The last position holds until the next look.
+    });
+  }
+
+  /**
+   * Reads files that have changed. When that fails, Orca may be tidying up or keep a file locked, or it has changed for good: the
+   * last values hold, and `check` tells.
+   * @param {'settings'|'position'} what @param {() => string} stampNow of the files @param {() => void} read
+   */
+  #look(what, stampNow, read) {
+    const stamp = attempt(stampNow);
+    const last = this.#looks[what];
+    const now = performance.now();
+    if (stamp === last.stamp && (!last.problem || now - last.at < RETRY_MS)) return;
+    /** @type {unknown} */
+    let problem = null;
+    try {
+      read();
+    } catch (error) {
+      problem = error;
     }
+    this.#looks[what] = { stamp, problem, at: now };
   }
 
   /**
@@ -141,23 +205,39 @@ export class OrcaPet {
   }
 
   #readSettings() {
-    try {
-      const file = path.join(orcaData(), 'profiles', activeProfile(), 'profile-state.db');
-      const stamp = [file, stampOf(file), commitsOf(file)].join();
-      if (stamp === this.#settingsStamp) return;
-      const { ui, settings } = documentsIn(file);
-      if (!ui) return;
-      const isOn = settings ? settings.experimentalPet === true : true;
-      this.#settings = {
-        size: numberOr(ui.petSize, 180),
-        visible: isOn && ui.petVisible !== false,
-        zoom: 1.2 ** numberOr(ui.uiZoomLevel, 0),
-      };
-      this.#settingsStamp = stamp;
-    } catch {
-      // Busy or half written. The last settings hold until the next look.
-    }
+    const index = path.join(orcaData(), 'orca-profile-index.json');
+    const stamp = () => {
+      const file = settingsFile(activeProfile(index));
+      return [file, stampOf(file), commitsOf(file)].join();
+    };
+    this.#look('settings', () => [stampOf(index), attempt(stamp)].join(), () => {
+      const profile = activeProfile(index);
+      const documents = documentsIn(settingsFile(profile));
+      const { values, gone } = this.#valuesIn(documents, profile);
+      this.#settings = shownBy({ experimentalPet: !documents.settings, ...values });
+      if (gone.length) throw new Changed(`${gone.join(', ')}: gone, or not what it was`);
+    });
   }
+
+  /** What each key says. One that is gone keeps its last value. @param {Record<string, any>} documents @param {string} profile */
+  #valuesIn(documents, profile) {
+    const known = this.#known.get();
+    const last = known?.profile === profile ? known.values : {};
+    const values = { ...last };
+    const gone = [];
+    for (const [key, { from, type }] of Object.entries(KEYS)) {
+      const value = documents[from]?.[key];
+      if (typeof value === type) values[key] = value;
+      else if (key in last || (value ?? null) !== null) gone.push(key);
+    }
+    if (known?.profile !== profile || Object.keys(values).some((key) => values[key] !== last[key])) this.#known.set({ profile, values });
+    return { values, gone };
+  }
+}
+
+/** With Orca's own defaults for what it does not write down. @param {Known['values']} values */
+function shownBy({ petSize = 180, petVisible = true, uiZoomLevel = 0, experimentalPet = true }) {
+  return { size: Number(petSize), visible: petVisible === true && experimentalPet === true, zoom: 1.2 ** Number(uiZoomLevel) };
 }
 
 /** @param {(Change|null)[]} changes */
@@ -165,17 +245,27 @@ function newest(changes) {
   return changes.reduce((latest, change) => (latest && change && latest.sequence > change.sequence ? latest : change ?? latest), null);
 }
 
-function activeProfile() {
-  const index = path.join(orcaData(), 'orca-profile-index.json');
+/** @param {string} profile */
+const settingsFile = (profile) => path.join(orcaData(), 'profiles', profile, 'profile-state.db');
+
+/** @param {string} index the file that names it */
+function activeProfile(index) {
   if (!fs.existsSync(index)) return 'local-default';
   const { activeProfileId } = JSON.parse(fs.readFileSync(index, 'utf8'));
-  return typeof activeProfileId === 'string' ? activeProfileId : 'local-default';
+  if (typeof activeProfileId !== 'string') throw new Changed('activeProfileId is gone');
+  return activeProfileId;
 }
 
 /** @param {string} file @returns {{ ui?: any, settings?: any }} */
 function documentsIn(file) {
+  mustExist(file);
   const db = new DatabaseSync(file, { readOnly: true, timeout: 200 });
   try {
+    // Orca keeps its largest documents in pieces elsewhere. What it would leave here of these two is out of date.
+    if (db.prepare(`SELECT 1 FROM sqlite_master WHERE name = 'profile_state_document_parts_meta'`).get()) {
+      const moved = db.prepare(`SELECT domain FROM profile_state_document_parts_meta WHERE domain IN ('ui', 'settings')`).get();
+      if (moved) throw new Changed(`${moved.domain} is kept in profile_state_document_parts`);
+    }
     const rows = db.prepare(`SELECT domain, payload FROM profile_state_documents WHERE domain IN ('ui', 'settings')`).all();
     return Object.fromEntries(rows.map(({ domain, payload }) => [domain, JSON.parse(String(payload))]));
   } finally {
@@ -211,9 +301,31 @@ function distance(a, b) {
   return Math.hypot(a.x - b.x, a.y - b.y);
 }
 
-/** @param {unknown} value @param {number} otherwise */
-function numberOr(value, otherwise) {
-  return typeof value === 'number' && Number.isFinite(value) ? value : otherwise;
+const neverLooked = () => ({ settings: { stamp: '-', problem: null, at: 0 }, position: { stamp: '-', problem: null, at: 0 } });
+
+/** @returns {{ get(): Known|null, set(known: Known): void }} */
+function inMemory() {
+  /** @type {Known|null} */
+  let last = null;
+  return { get: () => last, set: (known) => void (last = known) };
+}
+
+/** Windows does not let every file be looked at while it is deleted. The read that follows says what is wrong. @param {() => string} stamp */
+function attempt(stamp) {
+  try {
+    return stamp();
+  } catch {
+    return '';
+  }
+}
+
+/** @param {string} folder @returns {string[]} */
+function namesIn(folder) {
+  try {
+    return fs.readdirSync(folder);
+  } catch {
+    return [];
+  }
 }
 
 /** @param {Rect} other @param {Rect} pet */

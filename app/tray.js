@@ -1,6 +1,6 @@
 // The cat in the menu bar or the taskbar, with the menu.
 
-import { Menu, Tray } from 'electron';
+import { Menu, Notification, Tray } from 'electron';
 import { join } from 'node:path';
 
 /** @import { MenuEntry } from './pet-talk.js' */
@@ -8,10 +8,12 @@ import { join } from 'node:path';
 export class PetTray {
   #tray;
   #menu;
+  #name;
 
   /** @param {{ name: string, menu: () => MenuEntry[] }} options */
   constructor({ name, menu }) {
     this.#menu = menu;
+    this.#name = name;
     // macOS colours a "Template" picture itself.
     this.#tray = new Tray(join(import.meta.dirname, 'icons', process.platform === 'darwin' ? 'catTemplate.png' : 'cat.png'));
     this.#tray.setToolTip(name);
@@ -22,6 +24,13 @@ export class PetTray {
 
   refresh() {
     this.#tray.setContextMenu(Menu.buildFromTemplate(this.#menu()));
+  }
+
+  /** A message of the system, for when the pet itself cannot be seen. @param {string} text */
+  tell(text) {
+    // Windows shows the other kind only for apps that its Start menu knows by an id.
+    if (process.platform === 'win32') this.#tray.displayBalloon({ title: this.#name, content: text, iconType: 'warning' });
+    else new Notification({ title: this.#name, body: text }).show();
   }
 
   destroy() {

@@ -9,7 +9,8 @@ tests, `npm run check` type-checks. The app runs in Electron; Orca itself is nev
 | `system/` | Orca's window, files and command; the mailbox; session files; the microphone; the quiet question to Claude | `core/`, `koffi`, `node:` |
 | `app/` | Electron: the bubble, the gear, the tray, the voice, and `pet-talk.js`, which ties it all together | everything |
 | `bin/` | The `<id>-say` command agents call | `node:` only |
-| `setup/` with `install.js` `uninstall.js` `make-voice.js` | Installing and removing, run with plain Node and not part of the installed app. A new runtime dependency has to be named in `setup/build.js` | `core/`, `system/paths.js`, `node:`, `@electron/packager` |
+| `check-orca.js` | Tells after an update of Orca whether the pet still finds all it needs. Run with plain Node, not part of the installed app | `setup/`, `system/` |
+| `setup/` with `install.js` `uninstall.js` `make-voice.js` | Installing and removing, run with plain Node and not part of the installed app. A new runtime dependency has to be named in `setup/build.js` | `core/`, `system/paths.js`, `system/orca-changes.js` (only `orca-report.js`), `node:`, `@electron/packager` |
 
 ## Conventions
 
@@ -17,7 +18,7 @@ tests, `npm run check` type-checks. The app runs in Electron; Orca itself is nev
 - `Rect` is `{ x, y, width, height }` in Electron's DIP screen coordinates, origin at the top left of the main display.
 - Text is counted and cut in graphemes (`Intl.Segmenter`), because Thai marks belong to the letter under them.
 - Reading Orca's files can fail at any moment (it is running). A failed read keeps the last known value; nothing throws
-  out of a tick.
+  out of a tick. What a read ended with is kept, so that `check` can tell a lock from a change (see "Orca's updates").
 
 ## Contracts
 
@@ -35,13 +36,14 @@ speechFromSayFile(contents, at, sessionFolder = () => null) -> Speech|null
 messageFor(speech, answer, persona) -> string
 isSettled(speech, session, at) -> boolean
 class SpeechQueue { isEmpty; add(speech); answered(session, at); next(now) -> Speech|null; hasNews(shown);
-                    dropNotices(session); dropOpeners(); dropAll(source); putBack(shown) }
+                    drop(speech); dropNotices(session); dropOpeners(); dropAll(source); putBack(shown) }
 
 // core/text.js              shared by speech.js and persona.js, which export these too
 graphemes(text); tidy(text, max = 180); fill(line, { slot: value })
 
 // core/labels.js
 LABELS = { en: Labels, th: Labels }
+/** @typedef {'window'|'settings'|'position'|'chats'|'answers'} Need   what the pet needs from Orca */
 
 // core/persona.js
 /** @typedef {{ id, name, language: 'en'|'th', lines: Lines, chatsPerDay: number, words: Record<string, string>, voice?: Record<string, string[]> }} Persona */
@@ -106,20 +108,32 @@ orcaData(); mailbox(id); claudeProjects(); codexSessions()
 createOrcaWindows({ toDip = (rect) => rect }) -> {
   find() -> OrcaWindow|null                   // null: Orca is not running, minimised, or on another desktop
   canSee: boolean                             // read it after find(). false: Orca runs, but on Wayland nobody may look at windows
-  running() -> { pid: number, exe: string }|null   // works even when canSee is false
+  running() -> { pid: number, exe: string }|null   // works even when canSee is false. Never Orca's copy in the background
+  strangerAt(pid) -> string                   // the program there, when it is called like Orca and is none this app knows
   isDisplayAsleep() -> boolean
   focus() }                                   // hands the keyboard back to Orca
 
 // system/orca-pet.js
-new OrcaPet({ windows, workArea: () => Rect, remembered: { get() -> {x,y}|null, set({x,y}) } })
+/** @typedef {{ profile: string, values: Record<string, number|boolean> }} Known   the keys Orca's settings had, and what they said */
+new OrcaPet({ windows, workArea: () => Rect, remembered: { get() -> {x,y}|null, set({x,y}) }, known: { get() -> Known|null, set(Known) } })
   .onScreen() -> { window: Rect, pet: Rect, exact: boolean }|null   // null: off, hidden or covered.
       // Without canSee, Orca is taken to fill the work area: exact is false.
   .moved(place, by: { x, y }) -> place      // the owner drags it or let it go; Orca's files say so some seconds later
+  .check() -> Finding[]                     // settings, position
 
 // system/orca-chat.js
 new OrcaChat({ running: () => { pid, exe }|null })
   .idOfSession(session) -> string|null
+  .check() -> Finding[]                     // chats, answers. Starts no program
+  .tryCommand() -> Promise<Finding>         // answers, by asking the command. Sends nothing
   .send(text, chat, labels) -> Promise<{ kind: 'sent' } | { kind: 'blocked' } | { kind: 'refused', why: string } | { kind: 'unsure' }>
+
+// system/orca-changes.js
+/** @typedef {{ need: Need, state: 'ok'|'busy'|'changed', why: string|null }} Finding */
+class Changed extends Error {}              // something is not where it was, or not what it was
+findingOf(need, problem) -> Finding;  mustExist(file);  strangerIn(windows) -> { pid, exe }|null
+new OrcaWatch({ windows, parts: { check() -> Finding[] }[] })
+  .look() -> { version: string, lost: Need[] }|null   // every half minute. null: Orca is closed. lost: gone for good
 
 // system/claude-cli.js
 new ClaudeCli({ folder, system, findPath, patienceMs })   // ends Claude with its children: on Windows npm's claude.cmd runs it below cmd.exe
@@ -193,6 +207,26 @@ in Orca. Choices worth knowing:
   on Windows Claude can be a `.cmd` file.
 - **Two silences.** A chat the owner began, or switched on just now, says why it failed. One the pet wanted to start does not.
 
+## Orca's updates
+
+Orca has no interface for its pet, so an update can move anything this app reads. `OrcaWatch` looks at all of it every half minute.
+
+- **Busy or changed.** An error of SQLite about a table or column, a file that is gone and a key that is missing are a change; a lock
+  is not. Either has to last: four looks in a row for a change, twenty for a lock, because Orca may rebuild its files after an update.
+  Nothing counts while Orca is closed, and a new process number starts the count again.
+- **A key that is not there.** Orca writes `petSize` and `petVisible` only once the owner has changed them, and the place of the pet
+  only once it was moved. So a key is missed only after it was there: `orcaKnown` and `petPosition` in the settings remember it, also
+  over a restart, and `check-orca.js` reads them there. Until the app is updated the last values hold.
+- **Not by searching Orca's program for the names.** Orca goes on reading names it has given up (`sidekick-overlay-position`), so an
+  old name that is still in there says nothing.
+- **What cannot be seen.** Should Orca store the pet's place under a new name and leave the old one behind, the old place still reads
+  well. The bubble is then beside the pet, and nothing here notices.
+- **Telling the owner.** Once for each version of Orca and each thing that is lost, in a bubble that stays; `orcaTold` is saved when it
+  was on the screen. After five minutes in which nobody could see it, a message of the system says it instead. The version is the time and
+  size of Orca's program: it changes with every update and needs no other file. The menu has a line about it for as long as it lasts.
+- **Without `places` in the answer of `orca agent show`** nothing is sent: a question might be open, and the answer would wait behind it.
+- **A new process.** What was known about processes, the tables read and a drag that was not written down yet go with the old one.
+
 ## Installed files
 
 | | macOS | Windows | Linux |
@@ -200,7 +234,7 @@ in Orca. Choices worth knowing:
 | App | `~/Applications/<Name> Pet Talk.app` | `%LOCALAPPDATA%\Programs\<id>-pet-talk\` + Start menu | `~/.local/share/<id>-pet-talk/` + `.desktop` file |
 | Command | `~/.local/bin/<id>-say` | `%USERPROFILE%\.local\bin\<id>-say` (sh) and `.cmd` | `~/.local/bin/<id>-say` |
 | Rules | `~/.claude/<id>-pet.md` and an import line in `~/.claude/CLAUDE.md`; a marked block in `~/.codex/AGENTS.md` | same | same |
-| Settings | Electron's `userData`, `<appData>/<id>-pet-talk/settings.json`: `quiet`, `aloud`, `petPosition`, `chatsPerDay`, `chatDay`, `mayAskClaude`; and `mind/system.md`, the prompt of the pet's own chats | same | same |
+| Settings | Electron's `userData`, `<appData>/<id>-pet-talk/settings.json`: `quiet`, `aloud`, `petPosition`, `chatsPerDay`, `chatDay`, `mayAskClaude`, `orcaKnown`, `orcaTold`; and `mind/system.md`, the prompt of the pet's own chats | same | same |
 
 One pet at a time. `install.js` with another one stops before it builds or changes anything, because taking a pet out deletes its
 settings; `--replace` says that this is wanted.

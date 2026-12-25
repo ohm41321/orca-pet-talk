@@ -31,8 +31,8 @@ const AWAY = { x: 10, y: 10 };
 
 /** A pet with a pretended Orca, screen, voice and clock. `chatsPerDay` is what the owner chose, `ofCharacter` what the character asks for.
  * @param {{ hasVoice?: boolean, chatsPerDay?: number|null, ofCharacter?: number, mayAskClaude?: boolean|null,
- *   kept?: Settings }} [options] `kept` are real settings in a file */
-async function desk({ hasVoice = true, chatsPerDay = 0, ofCharacter = 0, mayAskClaude = true, kept } = {}) {
+ *   kept?: Settings, language?: 'en'|'th' }} [options] `kept` are real settings in a file */
+async function desk({ hasVoice = true, chatsPerDay = 0, ofCharacter = 0, mayAskClaude = true, kept, language = 'en' } = {}) {
   let now = START;
   /** What runs, and how often. @type {Map<() => void, number>} */
   const timers = new Map();
@@ -66,6 +66,11 @@ async function desk({ hasVoice = true, chatsPerDay = 0, ofCharacter = 0, mayAskC
     isMicrophoneFree: true,
     microphoneLooks: 0,
     looks: 0,
+    /** What no longer works with Orca, null while it is closed. @type {ReturnType<Parts['orca']['look']>} */
+    orca: { version: '1', lost: [] },
+    orcaLooks: 0,
+    /** Messages of the system. @type {string[]} */
+    notices: [],
     /** What the bubble shows, null while it is hidden. @type {string|null} */
     shown: null,
     isDrawn: true,
@@ -85,7 +90,7 @@ async function desk({ hasVoice = true, chatsPerDay = 0, ofCharacter = 0, mayAskC
   };
   /** @type {Speech|null} */
   let speech = null;
-  const chosen = { quiet: false, aloud: true, chatsPerDay, mayAskClaude, chatDay: null };
+  const chosen = { quiet: false, aloud: true, chatsPerDay, mayAskClaude, chatDay: null, orcaTold: null };
   const settings = kept ?? Object.assign(chosen, {
     chooseChats: (/** @type {number} */ times) => {
       chosen.chatsPerDay = times;
@@ -111,6 +116,7 @@ async function desk({ hasVoice = true, chatsPerDay = 0, ofCharacter = 0, mayAskC
         world.arrive = arrive;
       }),
     },
+    orca: { look: () => (world.orcaLooks++, world.orca) },
     mind: {
       ask: (prompt, signal) => new Promise((answer) => {
         world.thoughts.push(prompt);
@@ -152,7 +158,7 @@ async function desk({ hasVoice = true, chatsPerDay = 0, ofCharacter = 0, mayAskC
       hide: () => (gear.isVisible = false),
       destroy: () => world.log.push('gear gone'),
     },
-    tray: { refresh: () => world.log.push('tray'), destroy: () => world.log.push('tray gone') },
+    tray: { refresh: () => world.log.push('tray'), tell: (text) => world.notices.push(text), destroy: () => world.log.push('tray gone') },
     voice: {
       hasLines: hasVoice,
       isFree: async () => (world.microphoneLooks++, world.isMicrophoneFree),
@@ -167,7 +173,7 @@ async function desk({ hasVoice = true, chatsPerDay = 0, ofCharacter = 0, mayAskC
     random: () => 0,
     quit: () => world.log.push('quit'),
   };
-  const pet = new PetTalk({ persona: { ...persona, chatsPerDay: ofCharacter }, parts });
+  const pet = new PetTalk({ persona: { ...persona, chatsPerDay: ofCharacter, language }, parts });
   await pet.start();
 
   /** @param {string} text @param {Partial<Speech>} [rest] */
@@ -1597,6 +1603,74 @@ test('a joke does not come back after a talk, but what an agent said does', asyn
 });
 
 // The gear
+
+// Orca's updates
+
+test('the owner hears once for each version of Orca what no longer works, in the language of the menu', async () => {
+  const { world, wait, pet, settings } = await desk({ language: 'th' });
+  await wait(MINUTE);
+  assert.equal(world.shown, null, 'nothing is wrong');
+  world.orca = { version: '2', lost: ['position'] };
+  await wait(31);
+  const { orcaLost, lost, orcaChanged } = LABELS.th;
+  assert.equal(world.shown, orcaLost.replace('{what}', lost.position));
+  await wait(10 * MINUTE);
+  assert.ok(world.shown, 'it stays until it is closed');
+  pet.close();
+  await wait(60 * MINUTE);
+  assert.equal(world.shown, null);
+  assert.deepEqual(settings.orcaTold, { version: '2', lost: ['position'] }, 'and is not said again after a restart');
+  assert.equal(pet.menu()[0].label, orcaChanged);
+
+  world.orca = { version: '2', lost: ['position', 'chats'] };
+  await wait(31);
+  assert.equal(world.shown, orcaLost.replace('{what}', lost.chats), 'only what is new');
+  pet.close();
+  world.orca = { version: '3', lost: ['position'] };
+  await wait(31);
+  assert.equal(world.shown, orcaLost.replace('{what}', lost.position));
+  pet.close();
+  world.orca = { version: '4', lost: [] };
+  await wait(31);
+  assert.notEqual(pet.menu()[0].label, orcaChanged);
+  assert.deepEqual(world.notices, []);
+});
+
+test('nothing is said about Orca during a break, only after it', async () => {
+  const { world, wait, choose, settings } = await desk();
+  choose(labels.rest);
+  world.orca = { version: '2', lost: ['chats'] };
+  await wait(20 * MINUTE);
+  assert.deepEqual([world.shown, world.notices, settings.orcaTold], [null, [], null]);
+  choose(labels.rest);
+  await wait(31);
+  assert.ok(world.shown?.includes(labels.lost.chats));
+});
+
+test('where the pet cannot be seen the system tells it, once somebody is there', async () => {
+  const { world, wait } = await desk();
+  Object.assign(world, { place: null, isHere: false, orca: { version: '2', lost: ['window'] } });
+  await wait(20 * MINUTE);
+  assert.deepEqual(world.notices, []);
+  world.isHere = true;
+  await wait(31);
+  assert.deepEqual(world.notices, [labels.orcaLost.replace('{what}', labels.lost.window)]);
+  world.place = PLACE;
+  await wait(20 * MINUTE);
+  assert.equal(world.shown, null, 'and the pet does not say it too');
+  assert.equal(world.notices.length, 1);
+});
+
+test('what works again before it was told is not told', async () => {
+  const { world, wait } = await desk();
+  Object.assign(world, { place: null, orca: { version: '2', lost: ['chats'] } });
+  await wait(MINUTE);
+  world.orca = { version: '2', lost: [] };
+  await wait(31);
+  world.place = PLACE;
+  await wait(10 * MINUTE);
+  assert.deepEqual([world.shown, world.notices], [null, []]);
+});
 
 test('the gear is there while the pointer is on the pet', async () => {
   const { world, gear, wait } = await desk();
