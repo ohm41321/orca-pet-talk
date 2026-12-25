@@ -4,7 +4,7 @@
 // Codex cannot stand in. Tried with 0.179: whatever is switched off, `codex exec` keeps some tools, among them the owner's
 // ChatGPT connectors, and always reads ~/.codex/AGENTS.md, which tells it to speak through the pet.
 
-import { exec, execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -75,7 +75,7 @@ export class ClaudeCli {
     } catch (error) {
       return Promise.resolve({ kind: 'failed', why: String(error) });
     }
-    const options = { cwd: this.#folder, env: environment(PATH), encoding: /** @type {const} */ ('utf8'), windowsHide: true };
+    const options = { cwd: this.#folder, env: environment(PATH), windowsHide: true };
     return new Promise((resolve) => {
       let ended = '';
       const endFor = (/** @type {string} */ why) => {
@@ -85,26 +85,33 @@ export class ClaudeCli {
       const callOff = () => endFor('called off');
       const patience = setTimeout(() => endFor(`no answer in ${this.#patienceMs / 1000} s`), this.#patienceMs);
       signal?.addEventListener('abort', callOff);
-      /** @param {import('node:child_process').ExecFileException|null} error @param {string} stdout @param {string} stderr */
-      const done = (error, stdout, stderr) => {
+      let stdout = '';
+      let stderr = '';
+      const done = (/** @type {boolean} */ isGood) => {
         clearTimeout(patience);
         signal?.removeEventListener('abort', callOff);
-        if (!ended && !error && stdout.trim()) return resolve({ kind: 'said', text: stdout });
+        if (!ended && isGood && stdout.trim()) return resolve({ kind: 'said', text: stdout });
         resolve({ kind: 'failed', why: ended || lastLine(stdout) || lastLine(stderr) || 'no answer' });
       };
       const child = /\.cmd$/i.test(file)
-        ? exec([file, ...ARGS].map((part) => (/^[\w-]+$/.test(part) ? part : `"${part}"`)).join(' '), options, done)
-        : execFile(file, ARGS, options, done);
+        ? spawn([file, ...ARGS].map((part) => (/^[\w-]+$/.test(part) ? part : `"${part}"`)).join(' '), { ...options, shell: true })
+        // Elsewhere it leads a group of its own, for `endWithChildren`. A group on Windows would get a window.
+        : spawn(file, ARGS, { ...options, detached: process.platform !== 'win32' });
+      child.stdout.setEncoding('utf8').on('data', (part) => (stdout += part));
+      child.stderr.setEncoding('utf8').on('data', (part) => (stderr += part));
+      child.on('error', (error) => ((stderr += error.message), done(false)));
+      child.on('close', (code) => done(code === 0));
       // It may be gone before it has read anything; `done` tells why.
-      child.stdin?.on('error', () => {});
-      child.stdin?.end(prompt);
+      child.stdin.on('error', () => {});
+      child.stdin.end(prompt);
     });
   }
 }
 
 /**
- * On Windows a .cmd file runs in cmd.exe, and Claude is a child that goes on when only that one is ended. `taskkill` finds the children
- * through their parent, so the parent has to be there still.
+ * The command can be a script, and Claude its child that goes on when only the script is ended: npm's .cmd file on Windows, a version
+ * manager's elsewhere. `taskkill` finds the children through their parent, so the parent has to be there still. The other systems end
+ * the whole group that the command leads.
  * @param {import('node:child_process').ChildProcess} child
  */
 function endWithChildren(child) {
@@ -114,7 +121,12 @@ function endWithChildren(child) {
     child.stdout?.destroy();
     child.stderr?.destroy();
   };
-  if (process.platform !== 'win32') return endAlone();
+  if (process.platform !== 'win32') {
+    try {
+      if (child.pid) process.kill(-child.pid, 'SIGKILL');
+    } catch {} // nobody is left in it
+    return endAlone();
+  }
   execFile('taskkill', ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true }, (error) => error && endAlone());
 }
 

@@ -127,6 +127,71 @@ test('a file is followed while a program keeps it open', async (t) => {
   assert.deepEqual(seen, [], 'nothing was written since');
 });
 
+test('a file that was left alone for weeks is followed as soon as it is written to again', async (t) => {
+  const root = temporaryFolder();
+  const names = ['a', 'b', 'c'].map((name) => path.join(root, 'shop', `${name}.jsonl`));
+  for (const name of names) {
+    write(name);
+    const aMonthAgo = Date.now() / 1000 - 30 * 24 * 3600;
+    fs.utimesSync(name, aMonthAgo, aMonthAgo);
+  }
+  const seen = watch(t, root, process.platform !== 'linux', true);
+  await awake(root, seen);
+  const file = fs.openSync(names[1], 'a');
+  t.after(() => fs.closeSync(file));
+  for (const what of ['the first write', 'the second write']) {
+    fs.writeSync(file, 'line\n');
+    await until(() => seen.includes('shop/b.jsonl'), what);
+    await sleep(4 * SETTLE_MS);
+    assert.deepEqual([...new Set(seen)], ['shop/b.jsonl'], 'the others were left alone');
+    seen.length = 0;
+  }
+});
+
+/** Stands in for the system's watches. @param {TestContext} t @param {(folder: string) => boolean} mayWatch */
+function fakeWatches(t, mayWatch) {
+  /** @type {Map<string, (event: string, name: string|null) => void>} */
+  const watches = new Map();
+  const watch = (/** @type {string} */ folder, /** @type {object} */ _options, /** @type {(event: string, name: string|null) => void} */ tell) => {
+    if (!mayWatch(folder)) throw Object.assign(new Error('ENOSPC: System limit for number of file watchers reached'), { code: 'ENOSPC' });
+    watches.set(folder, tell);
+    return { on() {}, close: () => watches.delete(folder) };
+  };
+  t.mock.method(fs, 'watch', /** @type {any} */ (watch));
+  return watches;
+}
+
+test('when the system lost count of what changed, everything that was just written is looked at', async (t) => {
+  const watches = fakeWatches(t, () => true);
+  const root = temporaryFolder();
+  write(path.join(root, 'shop', 'old.jsonl'));
+  fs.utimesSync(path.join(root, 'shop', 'old.jsonl'), 1, 1);
+  const seen = watch(t, root, true);
+  write(path.join(root, 'shop', 'new.jsonl'));
+  watches.get(root)?.('change', null);
+  await until(() => seen.length > 0, 'the file nobody named');
+  assert.deepEqual(seen, ['shop/new.jsonl']);
+});
+
+test('a folder that could not be watched is tried again', async (t) => {
+  let hasRoom = false;
+  let tries = 0;
+  const complaint = t.mock.method(console, 'error', () => {});
+  const watches = fakeWatches(t, (folder) => hasRoom || path.basename(folder).startsWith('test-') || (tries++, false));
+  const root = temporaryFolder();
+  for (const name of ['a', 'b', 'c']) fs.mkdirSync(path.join(root, name));
+  const seen = watch(t, root, false);
+  assert.deepEqual([...watches.keys()], [root]);
+  await sleep(300);
+  assert.ok(tries > 3 && tries < 12, `${tries} tries: while there is no room, one at a time is enough`);
+  assert.equal(complaint.mock.callCount(), 1);
+  write(path.join(root, 'b', 'meanwhile.jsonl'));
+  fs.rmSync(path.join(root, 'c'), { recursive: true });
+  hasRoom = true;
+  await until(() => seen.includes('b/meanwhile.jsonl'), 'what was written before there was a watch');
+  assert.deepEqual([...watches.keys()].sort(), [root, path.join(root, 'a'), path.join(root, 'b')].sort());
+});
+
 test('old files in a root that comes late are no news', async (t) => {
   const folder = temporaryFolder();
   const root = path.join(folder, 'projects');

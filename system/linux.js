@@ -17,9 +17,17 @@ const TO_WINDOW_MANAGER = (1 << 19) | (1 << 20); // XCB_EVENT_MASK_SUBSTRUCTURE_
 const EVERY_DESKTOP = 0xffff_ffff;
 const RETRY_MS = 5000;
 const LEFT_BUTTON = 1 << 8; // XCB_BUTTON_MASK_1, after the owner's own order of the buttons
+const VIEWABLE = 2; // XCB_MAP_STATE_VIEWABLE
 
-const ATOMS = ['_NET_CLIENT_LIST_STACKING', '_NET_CURRENT_DESKTOP', '_NET_WM_PID', '_NET_WM_STATE', '_NET_WM_STATE_HIDDEN',
-  '_NET_WM_DESKTOP', '_GTK_FRAME_EXTENTS', '_NET_ACTIVE_WINDOW'];
+const ATOMS = ['_NET_CLIENT_LIST_STACKING', '_NET_CLIENT_LIST', '_NET_CURRENT_DESKTOP', '_NET_WM_PID', '_NET_WM_STATE',
+  '_NET_WM_STATE_HIDDEN', '_NET_WM_DESKTOP', '_GTK_FRAME_EXTENTS', '_NET_ACTIVE_WINDOW', '_NET_SUPPORTING_WM_CHECK', '_NET_WM_NAME',
+  'WM_TRANSIENT_FOR'];
+
+/**
+ * Window managers with a desktop for each monitor. The current one is only that of the monitor the owner is at, but they unmap
+ * what is on no monitor. GNOME and KDE keep the windows of every desktop mapped, so there only the desktop's number tells.
+ */
+const DESKTOP_PER_MONITOR = new Set(['i3', 'bspwm', 'herbstluftwm', 'qtile', 'xmonad', 'awesome', 'leftwm', 'spectrwm']);
 
 const xcb = native('The X server', (koffi) => {
   const lib = koffi.load('libxcb.so.1');
@@ -41,6 +49,10 @@ const xcb = native('The X server', (koffi) => {
     geometryReply: reply('xcb_get_geometry_reply'),
     translate: lib.func('xcb_translate_coordinates', cookie, ['void *', 'uint32_t', 'uint32_t', 'int16_t', 'int16_t']),
     translateReply: reply('xcb_translate_coordinates_reply'),
+    attributes: lib.func('xcb_get_window_attributes', cookie, ['void *', 'uint32_t']),
+    attributesReply: reply('xcb_get_window_attributes_reply'),
+    tree: lib.func('xcb_query_tree', cookie, ['void *', 'uint32_t']),
+    treeReply: reply('xcb_query_tree_reply'),
     pointer: lib.func('xcb_query_pointer', cookie, ['void *', 'uint32_t']),
     pointerReply: reply('xcb_query_pointer_reply'),
     send: lib.func('xcb_send_event', cookie, ['void *', 'uint8_t', 'uint32_t', 'uint32_t', 'void *']),
@@ -49,6 +61,8 @@ const xcb = native('The X server', (koffi) => {
     read: (pointer, offset, type) => koffi.decode(pointer, offset, type),
     /** @param {unknown} pointer @param {number} offset @param {number} length @returns {number[]} */
     readNumbers: (pointer, offset, length) => Array.from(koffi.decode(pointer, offset, 'uint32_t', length)),
+    /** @param {unknown} pointer @param {number} offset @param {number} length @returns {string} */
+    readText: (pointer, offset, length) => Buffer.from(koffi.decode(pointer, offset, 'uint8_t', length)).toString(),
     free: koffi.free,
   };
 });
@@ -90,7 +104,7 @@ export function linuxWindows(toDip) {
     const seen = x && frontOrca(shown(x), {
       exeOf,
       isOrca,
-      page: ({ rect }) => rect && toDip(rect),
+      page: ({ rect, isDialog }) => (isDialog ? null : rect && toDip(rect)),
       bounds: ({ rect }) => rect && toDip(rect),
     });
     // On a Wayland desktop with an X server beside it, Orca without an X window has one nobody can see.
@@ -109,7 +123,7 @@ export function linuxWindows(toDip) {
     running,
     programOf,
     isOrca,
-    isDisplayAsleep: () => isAsleep('/sys/class/drm'),
+    isDisplayAsleep: () => isAsleep('/sys/class/drm', !isWayland()),
     focus() {
       if (find()) connected()?.activate(window);
     },
@@ -122,8 +136,8 @@ export function isLeftDown() {
   return connected()?.isLeftDown() ?? null;
 }
 
-function isWayland() {
-  return Boolean(process.env.WAYLAND_DISPLAY) || process.env.XDG_SESSION_TYPE === 'wayland';
+export function isWayland() {
+  return process.platform === 'linux' && (Boolean(process.env.WAYLAND_DISPLAY) || process.env.XDG_SESSION_TYPE === 'wayland');
 }
 
 /** @type {XServer|null} */
@@ -144,8 +158,8 @@ function connected() {
   return server;
 }
 
-/** One connection to the X server. */
-class XServer {
+/** One connection to the X server. Exported for the tests, which bring a server of their own. */
+export class XServer {
   /** @returns {XServer|null} */
   static open() {
     const lib = process.env.DISPLAY ? xcb() : null;
@@ -180,15 +194,23 @@ class XServer {
 
   /** The window manager's windows from the front to the back, hidden ones too. */
   *windows() {
-    const list = this.#property(this.root, '_NET_CLIENT_LIST_STACKING')();
-    const current = this.#property(this.root, '_NET_CURRENT_DESKTOP')()[0];
-    for (const id of list.reverse()) {
+    const stacked = this.#property(this.root, '_NET_CLIENT_LIST_STACKING');
+    const opened = this.#property(this.root, '_NET_CLIENT_LIST');
+    const desktopNow = this.#property(this.root, '_NET_CURRENT_DESKTOP');
+    const list = stacked();
+    const byAge = opened();
+    const current = desktopNow()[0];
+    /** @type {boolean|undefined} */
+    let hasOnePerMonitor;
+    for (const id of (list.length ? list : this.#inTree(byAge)).reverse()) {
       // All questions leave together, so a window costs one round trip.
       const questions = {
         pid: this.#property(id, '_NET_WM_PID'),
         state: this.#property(id, '_NET_WM_STATE'),
         desktop: this.#property(id, '_NET_WM_DESKTOP'),
         shadow: this.#property(id, '_GTK_FRAME_EXTENTS'),
+        owner: this.#property(id, 'WM_TRANSIENT_FOR'),
+        isViewable: this.#isViewable(id),
         size: this.#size(id),
         corner: this.#corner(id),
       };
@@ -197,9 +219,12 @@ class XServer {
       const [desktop = EVERY_DESKTOP] = questions.desktop();
       // An app that draws its own shadow counts it as part of its window.
       const [left = 0, right = 0, top = 0, bottom = 0] = questions.shadow();
+      const [owner = 0] = questions.owner();
+      const isViewable = questions.isViewable();
       const size = questions.size();
       const corner = questions.corner();
-      const isHere = desktop === EVERY_DESKTOP || current === undefined || desktop === current;
+      const isHere = desktop === EVERY_DESKTOP || current === undefined || desktop === current
+        || (isViewable && (hasOnePerMonitor ??= DESKTOP_PER_MONITOR.has(this.#windowManager())));
       /** @type {Rect|null} */
       const rect = size && corner && {
         x: corner.x + left,
@@ -207,8 +232,30 @@ class XServer {
         width: size.width - left - right,
         height: size.height - top - bottom,
       };
-      yield { id, pid, isShown: !isHidden && isHere, rect: rect && rect.width > 0 && rect.height > 0 ? rect : null };
+      // Some window managers hide a window by moving it out of the screen, to the left or the top.
+      const isOnScreen = rect && rect.width > 0 && rect.height > 0 && rect.x + rect.width > 0 && rect.y + rect.height > 0;
+      yield { id, pid, isShown: !isHidden && isHere, isDialog: owner !== 0 && owner !== this.root, rect: isOnScreen ? rect : null };
     }
+  }
+
+  /** The window manager's name in small letters, empty when it does not say. */
+  #windowManager() {
+    const [window] = this.#property(this.root, '_NET_SUPPORTING_WM_CHECK')();
+    return window ? this.#text(window, '_NET_WM_NAME').toLowerCase() : '';
+  }
+
+  /** From the back to the front, for a window manager that lists its windows only by age. The tree has them in their real order
+   * unless they are inside frames. @param {number[]} windows */
+  #inTree(windows) {
+    if (!windows.length) return windows;
+    const { lib, connection, root } = this;
+    const all = this.#take(lib.treeReply(connection, lib.tree(connection, root), null), (reply) => {
+      const length = lib.read(reply, 16, 'uint16_t');
+      return length ? lib.readNumbers(reply, 32, length) : [];
+    }) ?? [];
+    const listed = new Set(windows);
+    const inOrder = all.filter((id) => listed.has(id));
+    return inOrder.length ? inOrder : windows;
   }
 
   /** @returns {boolean|null} */
@@ -240,6 +287,22 @@ class XServer {
       const length = lib.read(reply, 16, 'uint32_t');
       return format === 32 && length > 0 ? lib.readNumbers(reply, 32, length) : [];
     }) ?? [];
+  }
+
+  /** @param {number} window @param {string} name */
+  #text(window, name) {
+    const { lib, connection } = this;
+    return this.#take(lib.propertyReply(connection, lib.property(connection, 0, window, this.atoms[name], ANY_TYPE, 0, 64), null), (reply) => {
+      const length = lib.read(reply, 16, 'uint32_t');
+      return lib.read(reply, 1, 'uint8_t') === 8 && length ? lib.readText(reply, 32, length) : '';
+    }) ?? '';
+  }
+
+  /** Mapped, and everything around it too. @param {number} window */
+  #isViewable(window) {
+    const { lib, connection } = this;
+    const cookie = lib.attributes(connection, window);
+    return () => this.#take(lib.attributesReply(connection, cookie, null), (reply) => lib.read(reply, 26, 'uint8_t') === VIEWABLE) ?? false;
   }
 
   /** @param {number} window */
@@ -320,10 +383,11 @@ function isMain(cmdline) {
 }
 
 /**
- * True when every connected display is switched off. The kernel knows this under X11 and Wayland alike.
- * @param {string} drm
+ * True when every connected display is switched off. The kernel knows this under X11 and Wayland alike, except of a card with
+ * NVIDIA's own driver under X11: that one does not switch its displays through the kernel, where they seem to be off all the time.
+ * @param {string} drm @param {boolean} isX11
  */
-export function isAsleep(drm) {
+export function isAsleep(drm, isX11) {
   /** @param {string} output @param {string} name */
   const read = (output, name) => {
     try {
@@ -332,7 +396,16 @@ export function isAsleep(drm) {
       return '';
     }
   };
+  /** @param {string} output such as `card0-DP-1` */
+  const isUnknown = (output) => {
+    try {
+      return isX11 && path.basename(fs.readlinkSync(path.join(drm, output.split('-')[0], 'device', 'driver'))) === 'nvidia';
+    } catch {
+      return false;
+    }
+  };
   if (!fs.existsSync(drm)) return false;
-  const states = fs.readdirSync(drm).filter((output) => read(output, 'status') === 'connected').map((output) => read(output, 'dpms'));
+  const states = fs.readdirSync(drm).filter((output) => read(output, 'status') === 'connected' && !isUnknown(output))
+    .map((output) => read(output, 'dpms'));
   return states.length > 0 && states.every((state) => state === 'Off');
 }

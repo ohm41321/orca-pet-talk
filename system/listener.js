@@ -75,7 +75,12 @@ export class Listener {
     for (const tree of this.#trees) tree.stop();
     this.#leaveMailbox();
     // Without the folder, the say command knows that nobody listens.
-    if (isOurs(this.#mailbox)) fs.rmSync(this.#mailbox, { recursive: true, force: true, maxRetries: 3 });
+    try {
+      if (isOurs(this.#mailbox)) fs.rmSync(this.#mailbox, { recursive: true, force: true, maxRetries: 3 });
+    } catch (error) {
+      // Windows may still hold a file in it. The command goes by the age of `alive` then.
+      console.error(`${this.#mailbox} is left behind:`, error);
+    }
   }
 
   // The mailbox

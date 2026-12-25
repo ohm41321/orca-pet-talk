@@ -111,6 +111,19 @@ test('lines are heard in the order of their names and then deleted', async (t) =
   assert.ok(!fs.existsSync(box), 'the say command must notice that nobody listens');
 });
 
+test('a mailbox that cannot be removed does not keep the app from closing', (t) => {
+  const { listener, box } = listen(t);
+  listener.start();
+  const complaint = t.mock.method(console, 'error', () => {});
+  const held = t.mock.method(fs, 'rmSync', () => {
+    throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+  });
+  listener.stop();
+  held.mock.restore();
+  assert.equal(complaint.mock.callCount(), 1);
+  assert.ok(fs.existsSync(box));
+});
+
 test('only the owner can write to the mailbox', { skip: process.platform === 'win32' && 'no modes on Windows' }, (t) => {
   const { listener, box } = listen(t);
   fs.mkdirSync(box);

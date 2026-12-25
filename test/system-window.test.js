@@ -4,7 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { frontOrca, lastOrca, remember } from '../system/front-orca.js';
-import { isAsleep, isOrca as isOrcaOnLinux, orcaIn } from '../system/linux.js';
+import { isAsleep, isOrca as isOrcaOnLinux, orcaIn, XServer } from '../system/linux.js';
+import { coverOf, Slide } from '../system/macos.js';
 import { createOrcaWindows } from '../system/orca-window.js';
 import { isOrca as isOrcaOnWindows } from '../system/windows.js';
 
@@ -80,6 +81,39 @@ test('once Orca has ended, nothing is left of what was known about processes', (
   assert.deepEqual(orca.get(), { pid: 20, exe: '/Orca' });
 });
 
+const DISPLAY = { x: 0, y: 0, width: 1470, height: 956 };
+const BESIDE = { x: 1470, y: -124, width: 1920, height: 1080 };
+
+test('on macOS a video that floats covers the pet, a tool that draws over everything does not', () => {
+  const video = { x: 900, y: 500, width: 480, height: 270 };
+  assert.deepEqual([coverOf(0, video, [DISPLAY]), coverOf(3, video, [DISPLAY])], [video, video]);
+  assert.equal(coverOf(3, DISPLAY, [BESIDE, DISPLAY]), null);
+  assert.deepEqual(coverOf(0, DISPLAY, [DISPLAY]), DISPLAY, 'an ordinary window in full screen does');
+  assert.equal(coverOf(3, { x: 0, y: 33, width: 1470, height: 843 }, [DISPLAY]), null, 'without the menu bar and the Dock');
+  assert.equal(coverOf(3, null, [DISPLAY]), null);
+});
+
+test('on macOS a full-screen window that slides away is not followed', () => {
+  // As measured on a display with a camera at the top.
+  const full = { x: 0, y: 33, width: 1470, height: 923 };
+  const displays = [DISPLAY, BESIDE];
+  const isSliding = (/** @type {import('../core/placement.js').Rect} */ window, all = displays) => new Slide().isOn(window, all, 1000);
+  assert.equal(isSliding(full), false);
+  for (const x of [-700, 20, 1470]) assert.equal(isSliding({ ...full, x }), true, `at ${x}`);
+  assert.equal(isSliding(BESIDE), false, 'on the other display');
+  assert.equal(isSliding({ ...DISPLAY, x: 1470 }, [DISPLAY, { ...DISPLAY, x: 1470 }]), false, 'two of one size');
+  assert.equal(isSliding({ x: 200, y: 60, width: 1200, height: 896 }), false, 'any other window may be anywhere');
+  assert.equal(isSliding({ ...full, x: 20, height: 700 }), false);
+
+  // An ordinary window can be as big as that too, with the Dock hidden, and be pushed to the side.
+  const slide = new Slide();
+  assert.ok(slide.isOn({ ...full, x: 100 }, displays, 1000));
+  assert.ok(slide.isOn({ ...full, x: 100 }, displays, 1010), 'looked at twice in one moment');
+  assert.ok(slide.isOn({ ...full, x: 400 }, displays, 1250));
+  assert.ok(slide.isOn({ ...full, x: 400 }, displays, 1500));
+  assert.ok(!slide.isOn({ ...full, x: 400 }, displays, 1800), 'it stays there');
+});
+
 test('Orca on Windows', () => {
   assert.ok(!isOrcaOnWindows('C:\\Users\\me\\AppData\\Local\\Orca\\daemon-host-profiles\\0f05\\1.4.321\\build-8b8f\\Orca.exe'), 'its copy in the background');
   assert.ok(isOrcaOnWindows('C:\\Users\\me\\AppData\\Local\\Programs\\Orca\\Orca.exe'));
@@ -119,11 +153,132 @@ test('the display sleeps when every connected output is off', (t) => {
     'card0-DP-1/status': 'connected\n', 'card0-DP-1/dpms': 'On\n',
     'card0-DP-2/status': 'disconnected\n', 'card0-DP-2/dpms': 'On\n',
   });
-  assert.equal(isAsleep(drm), false);
+  assert.equal(isAsleep(drm, true), false);
   fs.writeFileSync(path.join(drm, 'card0-DP-1', 'dpms'), 'Off\n');
-  assert.equal(isAsleep(drm), true);
-  assert.equal(isAsleep(path.join(drm, 'none')), false);
+  assert.equal(isAsleep(drm, true), true);
+  assert.equal(isAsleep(path.join(drm, 'none'), true), false);
   fs.writeFileSync(path.join(drm, 'card0-eDP-1', 'status'), 'disconnected\n');
   fs.writeFileSync(path.join(drm, 'card0-DP-1', 'status'), 'disconnected\n');
-  assert.equal(isAsleep(drm), false, 'nothing connected says nothing');
+  assert.equal(isAsleep(drm, true), false, 'nothing connected says nothing');
+});
+
+test('with NVIDIA\'s own driver under X11 the kernel says nothing about the display', onPosix, (t) => {
+  const drm = folderWith(t, {
+    'card0-DP-1/status': 'connected\n', 'card0-DP-1/dpms': 'Off\n', 'card0/device/uevent': '',
+    'card1-eDP-1/status': 'connected\n', 'card1-eDP-1/dpms': 'On\n', 'card1/device/uevent': '',
+  });
+  fs.symlinkSync('../../../bus/pci/drivers/nvidia', path.join(drm, 'card0/device/driver'));
+  fs.symlinkSync('../../../bus/pci/drivers/i915', path.join(drm, 'card1/device/driver'));
+  assert.equal(isAsleep(drm, true), false);
+  fs.writeFileSync(path.join(drm, 'card1-eDP-1', 'dpms'), 'Off\n');
+  assert.equal(isAsleep(drm, true), true, 'the other card is still believed');
+  fs.writeFileSync(path.join(drm, 'card1-eDP-1', 'status'), 'disconnected\n');
+  assert.equal(isAsleep(drm, true), false);
+  assert.equal(isAsleep(drm, false), true, 'under Wayland the kernel switches every card itself');
+});
+
+/**
+ * An X server with these windows, as xcb's replies would tell of it. `under` is the window's own number in the tree of the root.
+ * @typedef {{ x?: number, y?: number, width?: number, height?: number, isViewable?: boolean, props?: Record<string, number[]|string> }} FakeWindow
+ * @param {Record<string, number[]|string>} rootProps @param {Record<number, FakeWindow>} windows @param {number[]} [tree]
+ */
+function fakeServer(rootProps, windows, tree = []) {
+  const ROOT = 1;
+  /** @type {string[]} */
+  const names = [];
+  const all = /** @type {Record<number, FakeWindow>} */ ({ [ROOT]: { props: rootProps }, ...windows });
+  /** @param {number} size @param {(reply: Buffer) => void} fill */
+  const reply = (size, fill) => {
+    const made = Buffer.alloc(size);
+    fill(made);
+    return made;
+  };
+  const take = (/** @type {unknown} */ _connection, /** @type {unknown} */ cookie) => cookie;
+  /** @type {any} */
+  const lib = {
+    setup: () => null,
+    screens: () => ({ data: reply(4, (made) => made.writeUInt32LE(ROOT, 0)) }),
+    atom: (/** @type {unknown} */ _c, /** @type {number} */ _only, /** @type {number} */ _length, /** @type {string} */ name) =>
+      reply(12, (made) => made.writeUInt32LE(names.push(name), 8)),
+    property: (/** @type {unknown} */ _c, /** @type {number} */ _delete, /** @type {number} */ id, /** @type {number} */ atom) => {
+      const value = all[id]?.props?.[names[atom - 1]] ?? [];
+      const isText = typeof value === 'string';
+      return reply(32 + value.length * 4, (made) => {
+        made[1] = isText ? 8 : value.length ? 32 : 0;
+        made.writeUInt32LE(value.length, 16);
+        if (isText) made.write(value, 32, 'latin1');
+        else value.forEach((number, index) => made.writeUInt32LE(number, 32 + index * 4));
+      });
+    },
+    geometry: (/** @type {unknown} */ _c, /** @type {number} */ id) => all[id] && reply(24, (made) => {
+      made.writeUInt16LE(all[id].width ?? 800, 16);
+      made.writeUInt16LE(all[id].height ?? 600, 18);
+    }),
+    translate: (/** @type {unknown} */ _c, /** @type {number} */ id) => all[id] && reply(16, (made) => {
+      made.writeInt16LE(all[id].x ?? 0, 12);
+      made.writeInt16LE(all[id].y ?? 0, 14);
+    }),
+    attributes: (/** @type {unknown} */ _c, /** @type {number} */ id) => all[id] && reply(44, (made) => {
+      made[26] = all[id].isViewable === false ? 0 : 2;
+    }),
+    tree: () => reply(32 + tree.length * 4, (made) => {
+      made.writeUInt16LE(tree.length, 16);
+      tree.forEach((id, index) => made.writeUInt32LE(id, 32 + index * 4));
+    }),
+    ...Object.fromEntries(['atom', 'property', 'geometry', 'translate', 'attributes', 'tree'].map((name) => [`${name}Reply`, take])),
+    read: (/** @type {Buffer} */ from, /** @type {number} */ offset, /** @type {string} */ type) =>
+      type === 'uint8_t' ? from[offset] : type === 'uint16_t' ? from.readUInt16LE(offset)
+        : type === 'int16_t' ? from.readInt16LE(offset) : from.readUInt32LE(offset),
+    readNumbers: (/** @type {Buffer} */ from, /** @type {number} */ offset, /** @type {number} */ length) =>
+      Array.from({ length }, (_, index) => from.readUInt32LE(offset + index * 4)),
+    readText: (/** @type {Buffer} */ from, /** @type {number} */ offset, /** @type {number} */ length) => from.toString('latin1', offset, offset + length),
+    free: () => {},
+  };
+  return new XServer(lib, {});
+}
+
+/** @param {XServer} server */
+const shown = (server) => [...server.windows()].filter((window) => window.isShown).map(({ id }) => id);
+
+test('a window on another desktop is not shown, also where the window manager keeps it mapped', () => {
+  const list = { _NET_CLIENT_LIST_STACKING: [10, 11, 12], _NET_CURRENT_DESKTOP: [0], _NET_SUPPORTING_WM_CHECK: [5] };
+  const windows = {
+    10: { props: { _NET_WM_DESKTOP: [0] } },
+    11: { props: { _NET_WM_DESKTOP: [1] } },
+    12: { props: { _NET_WM_DESKTOP: [0xffff_ffff] } },
+  };
+  assert.deepEqual(shown(fakeServer(list, { 5: { props: { _NET_WM_NAME: 'GNOME Shell' } }, ...windows })), [12, 10]);
+  assert.deepEqual(shown(fakeServer({ ...list, _NET_SUPPORTING_WM_CHECK: [] }, windows)), [12, 10], 'one without a name');
+});
+
+test('with a desktop for each monitor, as i3 has them, the ones on the other monitors are shown too', () => {
+  const server = fakeServer(
+    { _NET_CLIENT_LIST_STACKING: [10, 11, 12], _NET_CURRENT_DESKTOP: [0], _NET_SUPPORTING_WM_CHECK: [5] },
+    {
+      5: { props: { _NET_WM_NAME: 'i3' } },
+      10: { props: { _NET_WM_DESKTOP: [0] } },
+      11: { props: { _NET_WM_DESKTOP: [1] } },
+      12: { isViewable: false, props: { _NET_WM_DESKTOP: [2] } },
+    },
+  );
+  assert.deepEqual(shown(server), [11, 10]);
+});
+
+test('a window manager that only lists its windows, as dwm does', () => {
+  // The list is in the order they were opened, the tree says which one is in front. dwm hides a window by moving it away.
+  const windows = { 10: {}, 11: { x: -1600 }, 12: {} };
+  const server = fakeServer({ _NET_CLIENT_LIST: [10, 11, 12] }, windows, [40, 12, 11, 10]);
+  assert.deepEqual([...server.windows()].map(({ id, rect }) => [id, rect?.x ?? null]), [[10, 0], [11, null], [12, 0]]);
+  // One that puts a frame around every window has the frames in the tree.
+  assert.deepEqual(shown(fakeServer({ _NET_CLIENT_LIST: [10, 12] }, windows, [40, 41])), [12, 10]);
+});
+
+test('a dialog says which window it belongs to', () => {
+  const server = fakeServer({ _NET_CLIENT_LIST_STACKING: [10, 11, 12] }, {
+    10: {},
+    11: { props: { WM_TRANSIENT_FOR: [10] } },
+    // For all windows of its app: some apps say this of their only window.
+    12: { props: { WM_TRANSIENT_FOR: [1] } },
+  });
+  assert.deepEqual([...server.windows()].map(({ id, isDialog }) => [id, isDialog]), [[12, false], [11, true], [10, false]]);
 });
