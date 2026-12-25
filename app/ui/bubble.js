@@ -41,7 +41,8 @@ bridge.on('state', (/** @type {BubbleState} */ next) => {
     bridge.send('size', next.line, { size: next.size, ...size });
   }
   draw(next);
-  if (next.answer === 'writing' && (last?.answer !== 'writing' || next.line !== last.line)) field.focus();
+  // On Linux the window for writing is still a single point then. The page would scroll to the field, and stay like that.
+  if (next.answer === 'writing' && (last?.answer !== 'writing' || next.line !== last.line)) field.focus({ preventScroll: true });
   if (next.answer !== 'closed') stopTyping();
   if (next.isShown) type();
 });
