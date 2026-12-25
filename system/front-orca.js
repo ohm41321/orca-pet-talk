@@ -1,7 +1,7 @@
 // Picks Orca's window out of a list of windows, the same way on every system.
 
 /** @import { Rect } from '../core/placement.js' */
-/** @import { OrcaWindow } from './orca-window.js' */
+/** @import { OrcaProcess, OrcaWindow } from './orca-window.js' */
 
 /** Orca's other windows are smaller: a menu, or the title bar strip of a full-screen window on macOS. */
 const MIN_HEIGHT = 300;
@@ -33,15 +33,15 @@ export function frontOrca(windows, { exeOf, isOrca, page, bounds }) {
 }
 
 /**
- * Asks once per process which program it runs.
+ * Asks once per process which program it runs, until `forget`.
  * @param {(pid: number) => string} lookup
- * @returns {(pid: number) => string}
+ * @returns {((pid: number) => string) & { forget(): void }}
  */
 export function remember(lookup, keepMs = KEEP_MS) {
   /** @type {Map<number, string>} */
   const known = new Map();
   let since = 0;
-  return (pid) => {
+  const programOf = (/** @type {number} */ pid) => {
     const now = performance.now();
     if (now - since > keepMs) {
       known.clear();
@@ -50,5 +50,30 @@ export function remember(lookup, keepMs = KEEP_MS) {
     let exe = known.get(pid);
     if (exe === undefined) known.set(pid, (exe = lookup(pid)));
     return exe;
+  };
+  return Object.assign(programOf, { forget: () => known.clear() });
+}
+
+/**
+ * The Orca that was found last. Once it has ended, everything known about processes goes with it: after an update Orca comes back
+ * with another number, which may have been asked about while it was just starting, and its old one may belong to another program.
+ * @param {(pid: number) => string} lookup
+ */
+export function lastOrca(lookup) {
+  const exeOf = remember(lookup);
+  /** @type {OrcaProcess|null} */
+  let orca = null;
+  return {
+    exeOf,
+    /** @param {OrcaProcess} process */
+    found: ({ pid, exe }) => (orca = { pid, exe }),
+    /** @returns {OrcaProcess|null} null when it has ended, or was never found */
+    get() {
+      if (orca && lookup(orca.pid) !== orca.exe) {
+        orca = null;
+        exeOf.forget();
+      }
+      return orca;
+    },
   };
 }

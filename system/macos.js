@@ -1,10 +1,10 @@
 // Orca's window on macOS. Bounds and process ids need no screen-recording permission; window titles would, so none is read.
 
-import { frontOrca, remember } from './front-orca.js';
+import { frontOrca, lastOrca } from './front-orca.js';
 import { native } from './native.js';
 
 /** @import { Rect } from '../core/placement.js' */
-/** @import { OrcaProcess, SystemWindows } from './orca-window.js' */
+/** @import { SystemWindows } from './orca-window.js' */
 
 const FRAMEWORKS = '/System/Library/Frameworks';
 
@@ -42,31 +42,33 @@ const quartz = native('The window list', (koffi) => {
 
 /** @returns {SystemWindows} */
 export function macWindows() {
-  /** @type {OrcaProcess|null} */
-  let orca = null;
-  const exeOf = remember(pathOf);
+  const orca = lastOrca(pathOf);
+  const { exeOf } = orca;
 
   return {
     find() {
+      orca.get(); // forgets one that has ended
       const cg = quartz();
       const seen = cg && frontOrca(windowsOf(cg, ON_SCREEN), { exeOf, isOrca, page: ({ rect }) => rect(), bounds: ({ rect }) => rect() });
       if (!seen) return null;
       const { window, above, pid, exe } = seen;
-      orca = { pid, exe };
+      orca.found({ pid, exe });
       return { window, above, pid, exe };
     },
     canSee: () => quartz() !== null,
     running() {
-      if (orca && pathOf(orca.pid) === orca.exe) return orca;
-      orca = null;
+      const last = orca.get();
+      if (last) return last;
       const cg = quartz();
       // Orca also runs helpers without a window, some of them after it was closed.
       for (const { pid } of cg ? windowsOf(cg, ALL_WINDOWS) : []) {
         const exe = exeOf(pid);
-        if (isOrca(exe)) return (orca = { pid, exe });
+        if (isOrca(exe)) return orca.found({ pid, exe });
       }
       return null;
     },
+    programOf: pathOf,
+    isOrca,
     isDisplayAsleep() {
       const cg = quartz();
       return cg !== null && cg.isAsleep(cg.mainDisplay()) !== 0;

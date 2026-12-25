@@ -5,7 +5,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { frontOrca, remember } from './front-orca.js';
+import { frontOrca, lastOrca } from './front-orca.js';
 import { native } from './native.js';
 
 /** @import { Rect } from '../core/placement.js' */
@@ -58,24 +58,26 @@ const xcb = native('The X server', (koffi) => {
  * @returns {SystemWindows}
  */
 export function linuxWindows(toDip) {
-  const exeOf = remember((pid) => exeIn('/proc', pid));
-  /** @type {OrcaProcess|null} */
-  let orca = null;
+  const programOf = (/** @type {number} */ pid) => exeIn('/proc', pid);
+  const orca = lastOrca(programOf);
+  const { exeOf } = orca;
   let searchedAt = -Infinity;
   let window = 0;
   /** @type {boolean|null} */
   let canSee = null;
 
   function running() {
-    if (orca && exeIn('/proc', orca.pid) === orca.exe) return orca;
-    orca = null;
+    const last = orca.get();
+    if (last) return last;
     const now = performance.now();
     if (now - searchedAt < RETRY_MS) return null;
     searchedAt = now;
-    return (orca = orcaIn('/proc'));
+    const found = orcaIn('/proc');
+    return found && orca.found(found);
   }
 
   function find() {
+    orca.get(); // forgets one that has ended
     const x = connected();
     let hasWindow = false;
     /** @param {XServer} x */
@@ -94,9 +96,8 @@ export function linuxWindows(toDip) {
     // On a Wayland desktop with an X server beside it, Orca without an X window has one nobody can see.
     canSee = x !== null && (hasWindow || !isWayland() || running() === null);
     if (!seen) return null;
-    orca = { pid: seen.pid, exe: seen.exe };
     window = seen.found.id;
-    return { window: seen.window, above: seen.above, ...orca };
+    return { window: seen.window, above: seen.above, ...orca.found(seen) };
   }
 
   return {
@@ -106,6 +107,8 @@ export function linuxWindows(toDip) {
       return canSee === true;
     },
     running,
+    programOf,
+    isOrca,
     isDisplayAsleep: () => isAsleep('/sys/class/drm'),
     focus() {
       if (find()) connected()?.activate(window);

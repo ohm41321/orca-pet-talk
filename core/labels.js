@@ -2,12 +2,18 @@
 
 /** @import { Mood } from './speech.js' */
 
+/** What the pet needs from Orca. `window`: its program. `settings`: the pet's size and whether it is shown. `position`: where it is.
+ * `chats`: which chat a session belongs to. `answers`: the command that takes an answer there.
+ * @typedef {'window'|'settings'|'position'|'chats'|'answers'} Need */
+
 /** `{name}` is the pet's, `{times}` a number. What the owner is asked before the pet may use Claude is here and not in the character's
- * lines, so that no character can say it differently: `offer` in the bubble, `consent` and what follows it in a window.
+ * lines, so that no character can say it differently: `offer` in the bubble, `consent` and what follows it in a window. The same goes
+ * for `orcaLost`, where `{what}` is one sentence of `lost` for each thing that no longer works.
  * @typedef {{ talk: string, chats: string, chatsOff: string, chatsUpTo: string, claude: string, offer: string, consent: string, consentDetail: string,
  *    consentChats: string, consentMenu: string, consentYes: string, consentNo: string, noConsent: string,
  *    unsavedOff: string, unsavedOffDetail: string, unsavedChats: string, unsavedChatsDetail: string, unsavedFile: string, voice: string, rest: string, test: string, login: string, quit: string, settings: string, answer: string,
  *    answerInChat: string, close: string, send: string, field: string, noReply: string, noClaude: string, unknown: string,
+ *    orcaChanged: string, orcaLost: string, lost: Record<Need, string>,
  *    moods: Record<Mood, string> }} Labels */
 
 /** @type {{ en: Labels, th: Labels }} */
@@ -53,6 +59,15 @@ Not sent: your files, your screen and your chats with agents.`,
     noReply: 'Orca does not respond',
     noClaude: 'Claude Code was not found',
     unknown: 'unknown reason',
+    orcaChanged: 'Orca has changed. Pet Talk needs an update',
+    orcaLost: 'Orca has changed, and Pet Talk needs an update to go with it. {what}',
+    lost: {
+      window: 'I cannot find Orca’s window, so you see no bubbles.',
+      settings: 'I cannot read my size, or whether I am shown.',
+      position: 'I cannot read where I am, so the bubble may be in the wrong place.',
+      chats: 'I cannot always tell which chat is speaking. Reply there.',
+      answers: 'I cannot pass on your replies. Write them in the chat.',
+    },
     moods: { happy: 'happy', sulky: 'sulky', shocked: 'shocked', thinking: 'thinking', worried: 'worried', curious: 'curious' },
   },
   th: {
@@ -96,6 +111,15 @@ Not sent: your files, your screen and your chats with agents.`,
     noReply: 'Orca ไม่ตอบ',
     noClaude: 'ไม่พบ Claude Code ในเครื่องนี้',
     unknown: 'ไม่ทราบสาเหตุ',
+    orcaChanged: 'Orca เปลี่ยนไป ต้องอัปเดต Pet Talk',
+    orcaLost: 'Orca เปลี่ยนไป ต้องอัปเดต Pet Talk ให้เข้ากัน {what}',
+    lost: {
+      window: 'ตอนนี้หาหน้าต่าง Orca ไม่เจอ จึงไม่มี bubble ให้เห็น',
+      settings: 'ตอนนี้อ่านขนาดของ pet ไม่ได้ และไม่รู้ว่าเปิด pet อยู่ไหม',
+      position: 'ตอนนี้อ่านตำแหน่งของ pet ไม่ได้ bubble อาจขึ้นผิดที่',
+      chats: 'บางครั้งบอกไม่ได้ว่าแชตไหนกำลังพูด ให้ตอบในแชตแทน',
+      answers: 'ส่งคำตอบจาก bubble ไม่ได้ ให้พิมพ์ในแชตแทน',
+    },
     moods: { happy: 'ดีใจ', sulky: 'งอน', shocked: 'ตกใจ', thinking: 'กำลังคิด', worried: 'กังวล', curious: 'สงสัย' },
   },
 };

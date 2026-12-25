@@ -1,10 +1,10 @@
 // Orca's window on Windows. Everything here is in physical pixels until `toDip`.
 
-import { frontOrca, remember } from './front-orca.js';
+import { frontOrca, lastOrca } from './front-orca.js';
 import { native } from './native.js';
 
 /** @import { Rect } from '../core/placement.js' */
-/** @import { OrcaProcess, SystemWindows } from './orca-window.js' */
+/** @import { SystemWindows } from './orca-window.js' */
 
 const GWL_EXSTYLE = -20;
 /**
@@ -50,13 +50,13 @@ const win32 = native('The window list', (koffi) => {
  * @returns {SystemWindows}
  */
 export function windowsWindows(toDip) {
-  /** @type {OrcaProcess|null} */
-  let orca = null;
   /** @type {unknown} */
   let handle = null;
-  const exeOf = remember(pathOf);
+  const orca = lastOrca(pathOf);
+  const { exeOf } = orca;
 
   function find() {
+    orca.get(); // forgets one that has ended
     const api = win32();
     const seen = api && frontOrca(shownWindows(api), {
       exeOf,
@@ -67,7 +67,7 @@ export function windowsWindows(toDip) {
     });
     if (!seen) return null;
     const { window, above, pid, exe, found } = seen;
-    orca = { pid, exe };
+    orca.found({ pid, exe });
     handle = found.handle;
     return { window, above, pid, exe };
   }
@@ -79,17 +79,19 @@ export function windowsWindows(toDip) {
     find,
     canSee: () => win32() !== null,
     running() {
-      if (orca && pathOf(orca.pid) === orca.exe) return orca;
-      orca = null;
+      const last = orca.get();
+      if (last) return last;
       const api = win32();
       // Orca also runs helpers without a window, some of them after it was closed. Hidden in the tray it keeps its window.
       for (const window of api ? allWindows(api) : []) {
         const pid = pidOf(/** @type {Win32} */ (api), window);
         const exe = exeOf(pid);
-        if (isOrca(exe)) return (orca = { pid, exe });
+        if (isOrca(exe)) return orca.found({ pid, exe });
       }
       return null;
     },
+    programOf: pathOf,
+    isOrca,
     // Windows tells this only to programs that wait for its messages.
     isDisplayAsleep: () => false,
     focus() {
@@ -107,9 +109,13 @@ export function leftKey() {
   return { isDown: (state & 0x8000) !== 0, wasPressed: (state & 1) !== 0 };
 }
 
-/** @param {string} exe */
+/**
+ * Orca also runs a copy of itself from its data folder, for work in the background. That one stays when Orca is closed, and Orca's
+ * command is not to be looked up next to it.
+ * @param {string} exe
+ */
 export function isOrca(exe) {
-  return /\\Orca\.exe$/i.test(exe);
+  return /\\Orca\.exe$/i.test(exe) && !/\\daemon-host-profiles\\/i.test(exe);
 }
 
 /** @param {Win32} api @returns {unknown[]} the handles of all windows, from the front to the back */

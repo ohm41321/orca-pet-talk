@@ -10,6 +10,7 @@ import { Listener } from '../system/listener.js';
 import { isMicrophoneOn } from '../system/microphone.js';
 import { leftButton } from '../system/mouse.js';
 import { OrcaChat } from '../system/orca-chat.js';
+import { OrcaWatch } from '../system/orca-changes.js';
 import { OrcaPet } from '../system/orca-pet.js';
 import { createOrcaWindows } from '../system/orca-window.js';
 import { BubbleWindow } from './bubble-window.js';
@@ -43,14 +44,19 @@ export function createParts({ persona, manner, voiceFolder, petTalk }) {
   /** @param {number} seconds without a touch of mouse or keyboard */
   const isHere = (seconds) => !windows.isDisplayAsleep() && !['idle', 'locked'].includes(powerMonitor.getSystemIdleState(seconds));
 
+  const pet = new OrcaPet({
+    windows,
+    workArea: () => screen.getPrimaryDisplay().workArea,
+    remembered: { get: () => settings.petPosition, set: (position) => (settings.petPosition = position) },
+    known: { get: () => settings.orcaKnown, set: (known) => (settings.orcaKnown = known) },
+  });
+  const chat = new OrcaChat({ running: () => windows.running() });
+
   const parts = {
     settings,
-    pet: new OrcaPet({
-      windows,
-      workArea: () => screen.getPrimaryDisplay().workArea,
-      remembered: { get: () => settings.petPosition, set: (position) => (settings.petPosition = position) },
-    }),
-    chat: new OrcaChat({ running: () => windows.running() }),
+    pet,
+    chat,
+    orca: new OrcaWatch({ windows, parts: [pet, chat] }),
     mind: new ClaudeCli({ folder: join(app.getPath('userData'), 'mind'), system: systemPrompt(persona, manner) }),
     consent: new Consent({ persona, app, dialog, settingsFile, openHolder: process.platform === 'darwin' ? openHolder : undefined }),
     listener: new Listener({

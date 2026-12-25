@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { frontOrca, remember } from '../system/front-orca.js';
+import { frontOrca, lastOrca, remember } from '../system/front-orca.js';
 import { isAsleep, isOrca as isOrcaOnLinux, orcaIn } from '../system/linux.js';
 import { createOrcaWindows } from '../system/orca-window.js';
 import { isOrca as isOrcaOnWindows } from '../system/windows.js';
@@ -66,7 +66,22 @@ test('a process is asked for its program once, until its id may belong to anothe
   assert.deepEqual([forNothing(1), forNothing(1)], ['/1/1', '/1/2']);
 });
 
+test('once Orca has ended, nothing is left of what was known about processes', () => {
+  /** @type {Record<number, string>} */
+  const programs = { 10: '/Orca' };
+  const orca = lastOrca((pid) => programs[pid] ?? '');
+  assert.equal(orca.get(), null);
+  orca.found({ pid: 10, exe: orca.exeOf(10) });
+  assert.equal(orca.exeOf(20), '', 'the new Orca is only starting');
+  Object.assign(programs, { 10: '/other', 20: '/Orca' });
+  assert.equal(orca.get(), null);
+  assert.deepEqual([orca.exeOf(10), orca.exeOf(20)], ['/other', '/Orca']);
+  orca.found({ pid: 20, exe: '/Orca' });
+  assert.deepEqual(orca.get(), { pid: 20, exe: '/Orca' });
+});
+
 test('Orca on Windows', () => {
+  assert.ok(!isOrcaOnWindows('C:\\Users\\me\\AppData\\Local\\Orca\\daemon-host-profiles\\0f05\\1.4.321\\build-8b8f\\Orca.exe'), 'its copy in the background');
   assert.ok(isOrcaOnWindows('C:\\Users\\me\\AppData\\Local\\Programs\\Orca\\Orca.exe'));
   assert.ok(!isOrcaOnWindows('C:\\Tools\\NotOrca.exe'));
   assert.ok(!isOrcaOnWindows(''));

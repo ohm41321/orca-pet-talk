@@ -5,8 +5,12 @@ import { dirname } from 'node:path';
 import { MOST_CHATS } from '../core/chat-times.js';
 
 /** @import { ChatDay } from '../core/chat-times.js' */
+/** @import { Known } from '../system/orca-pet.js' */
 
 /** @typedef {{ x: number, y: number }} Point */
+
+/** Which version of Orca the owner was told about, and what no longer works with it.
+ * @typedef {{ version: string, lost: string[] }} Told */
 
 /** Ends with the four letters that `null` takes the place of. */
 const YES = /"mayAskClaude"\s*:\s*true/g;
@@ -83,6 +87,23 @@ export class Settings {
     if (petPosition?.x !== last?.x || petPosition?.y !== last?.y) this.#change({ petPosition });
   }
 
+  /** What Orca's own settings said last. */
+  get orcaKnown() {
+    return this.#values.orcaKnown;
+  }
+
+  set orcaKnown(orcaKnown) {
+    this.#change({ orcaKnown });
+  }
+
+  get orcaTold() {
+    return this.#values.orcaTold;
+  }
+
+  set orcaTold(orcaTold) {
+    this.#change({ orcaTold });
+  }
+
   /**
    * What the owner has agreed to. Where it cannot be saved, a yes in the file to anything else is struck out.
    * @param {{ mayAskClaude?: boolean, chatsPerDay: number|null }} change
@@ -147,9 +168,11 @@ function read(file) {
   try {
     saved = JSON.parse(readFileSync(file, 'utf8'));
   } catch {}
-  const { petPosition: position, chatsPerDay, chatDay, mayAskClaude } = saved ?? {};
+  const { petPosition: position, chatsPerDay, chatDay, mayAskClaude, orcaKnown, orcaTold } = saved ?? {};
   const isPoint = Number.isFinite(position?.x) && Number.isFinite(position?.y);
   const isDay = typeof chatDay?.day === 'string' && [chatDay.count, chatDay.failures, chatDay.nextAt].every(Number.isFinite);
+  const values = Object.entries(orcaKnown?.values ?? {}).filter(([, value]) => ['number', 'boolean'].includes(typeof value));
+  const isTold = typeof orcaTold?.version === 'string' && Array.isArray(orcaTold.lost);
   return {
     quiet: saved?.quiet === true,
     aloud: saved?.aloud === true,
@@ -157,5 +180,7 @@ function read(file) {
     mayAskClaude: typeof mayAskClaude === 'boolean' ? mayAskClaude : null,
     chatDay: isDay ? /** @type {ChatDay} */ ({ day: chatDay.day, count: chatDay.count, failures: chatDay.failures, nextAt: chatDay.nextAt }) : null,
     petPosition: isPoint ? /** @type {Point} */ ({ x: position.x, y: position.y }) : null,
+    orcaKnown: typeof orcaKnown?.profile === 'string' ? /** @type {Known} */ ({ profile: orcaKnown.profile, values: Object.fromEntries(values) }) : null,
+    orcaTold: isTold ? /** @type {Told} */ ({ version: orcaTold.version, lost: orcaTold.lost.map(String) }) : null,
   };
 }

@@ -25,8 +25,11 @@ test('choices are still there after a restart', (t) => {
   settings.petPosition = { x: 12, y: 34.5 };
   settings.chooseChats(0);
   settings.chatDay = { day: '2026-12-22', count: 2, failures: 1, nextAt: 1234 };
+  settings.orcaKnown = { profile: 'work', values: { petSize: 300, petVisible: true } };
+  settings.orcaTold = { version: '1:2', lost: ['chats'] };
   const next = new Settings(file);
   assert.deepEqual([next.quiet, next.aloud, next.petPosition], [false, true, { x: 12, y: 34.5 }]);
+  assert.deepEqual([next.orcaKnown, next.orcaTold], [{ profile: 'work', values: { petSize: 300, petVisible: true } }, { version: '1:2', lost: ['chats'] }]);
   assert.equal(next.mayAskClaude, null, 'nobody was asked');
   next.answerAboutClaude(false);
   assert.equal(new Settings(file).mayAskClaude, false, 'no is an answer too');
